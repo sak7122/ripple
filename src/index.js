@@ -20,6 +20,10 @@ export async function onPageUpdated(event) {
   console.log(`Page ${event.content.id}: ${changes.length} decision change(s) recorded`);
 }
 
+// Spelled out, because the agent has misread the year in a bare timestamp.
+const spokenDate = (iso) =>
+  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
 // Rovo and MCP callers get the same permission-filtered view as the UI.
 const summarize = (changes) =>
   changes.slice(0, 10).map((c) => ({
@@ -28,7 +32,7 @@ const summarize = (changes) =>
     kind: c.kind,
     before: c.before,
     after: c.after,
-    detectedAt: c.detectedAt,
+    detectedOn: spokenDate(c.detectedAt),
     affectedIssues: c.impacts
       .filter((i) => i.status !== 'dismissed')
       .slice(0, 15)

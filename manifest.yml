@@ -2,8 +2,13 @@ app:
   id: ari:cloud:ecosystem::app/bfcf9db9-b398-4064-8d8c-0bf46b434db4
   runtime:
     name: nodejs24.x
-  # TODO before 5 Jan 2027: add app.rovo (tag, description, keywords), required
-  # for rovo:mcp. Forge CLI 14.2.0 rejects it; needs a newer CLI and Node.js.
+  # Required alongside rovo:mcp. Limits: tag 8, description 100, keywords 50 chars.
+  rovo:
+    tag: ripple
+    description: Finds open Jira work that may still follow a changed Confluence decision
+    keywords:
+      - decision-changes
+      - impact-analysis
 
 modules:
   trigger:

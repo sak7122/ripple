@@ -22,7 +22,7 @@ from Confluence as the person viewing, so page and issue permissions both apply.
 
 ## Develop
 
-Needs Node.js, the Forge CLI and a site with Jira and Confluence. In PowerShell use `npm.cmd` and `forge.cmd`.
+Needs Node.js (24.22.1 or later on the 24 line), Forge CLI 16 and a site with Jira and Confluence. In PowerShell use `npm.cmd` and `forge.cmd`.
 
 ```
 npm install
@@ -38,17 +38,21 @@ The app uses both products, so install it for Jira and for Confluence on the sam
 
 Unit tests pass for decision detection, matching, permissions and review actions.
 
-Verified on a Cloud demo site (version 2.2.0, 5 December 2026):
+Verified on a Cloud demo site (versions 2.2.0 to 2.4.0, 5 December 2026):
 
 - The page-update trigger flags the dependent issues and ignores unrelated ones
 - The Confluence Ripple page and the Jira issue panel show the same impacts and verdicts
 - *Confirm and comment* (from the Jira panel) and *Not affected* (from the Confluence page)
+- The Ripple Rovo agent in Confluence and Jira, including running a page analysis from Jira,
+  which kept the verdicts already given
 
-Not yet verified: the Rovo agent, the MCP tools, and behaviour for a second user with restricted access.
+Not yet verified: the MCP tools (`rovo:mcp` deploys and passes lint, but no MCP client has called it),
+and behaviour for a second user with restricted access.
 
 ## Known limits
 
 - Only native decision items are tracked.
+- With the app installed in both products, Rovo lists two agents named Ripple.
 - Matching is English-only and word-based, so it can miss rephrased work.
 - A search considers at most 300 candidate issues per changed decision.
 - The overview lists at most 100 affected issues, and each issue keeps its latest 10 impacts.
