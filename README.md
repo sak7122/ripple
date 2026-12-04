@@ -46,8 +46,11 @@ Verified on a Cloud demo site (versions 2.2.0 to 2.4.0, 5 December 2026):
 - The Ripple Rovo agent in Confluence and Jira, including running a page analysis from Jira,
   which kept the verdicts already given
 
-Not yet verified: the MCP tools (`rovo:mcp` deploys and passes lint, but no MCP client has called it),
-and behaviour for a second user with restricted access.
+- A custom agent built in Rovo Studio using both Ripple tools. Studio lists them under the app
+  rather than as a separate MCP server, so this does not by itself prove the `rovo:mcp` route.
+
+Not yet verified: connecting an external MCP client (a site admin has to enable it first), and
+behaviour for a second user with restricted access.
 
 ## Known limits
 
