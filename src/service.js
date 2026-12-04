@@ -1,0 +1,160 @@
+import { createHash } from 'node:crypto';
+import { diffDecisions, extractDecisions } from './core/decisions.js';
+import { candidateJql, rankImpacts } from './core/matcher.js';
+
+const MAX_ENTRIES_PER_ISSUE = 10;
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
+
+const fingerprint = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+/**
+ * Application logic. Atlassian APIs and storage are injected so that this file
+ * can be tested without Forge.
+ *
+ * Forge storage is separate for Jira and Confluence, so impacts live on the Jira
+ * issues themselves, where both can read them. Only references are stored there:
+ * decision text is read from Confluence as the person looking at it.
+ */
+export function createService({ api, store, now = () => new Date().toISOString() }) {
+  /** Compares a page with the last version Ripple saw and records the impact. */
+  async function analyzePage(pageId) {
+    const page = await api.getPage(pageId);
+    const snapshot = await store.getSnapshot(pageId);
+    if (snapshot && snapshot.version >= page.version) return [];
+
+    // First sighting: the previous version is the baseline.
+    const baseVersion = snapshot?.version ?? page.version - 1;
+    let before = snapshot?.decisions;
+    if (!before) before = baseVersion > 0 ? extractDecisions((await api.getPage(pageId, baseVersion)).doc) : [];
+    const after = extractDecisions(page.doc);
+    const recorded = [];
+
+    for (const diff of diffDecisions(before, after)) {
+      const jql = candidateJql(diff);
+      const issues = jql ? await api.searchIssues(jql) : [];
+      const change = {
+        changeId: `${pageId}-${diff.id}-${page.version}`,
+        pageId,
+        decisionId: diff.id,
+        baseVersion,
+        version: page.version,
+        mark: fingerprint(diff.after),
+        detectedAt: now(),
+      };
+      const impacts = rankImpacts(diff, issues, pageId);
+      await record(change, impacts);
+      recorded.push({ ...change, impacts });
+    }
+
+    // Saved last, so a failure above is retried on the next page update.
+    await store.saveSnapshot(pageId, { version: page.version, decisions: after });
+    return recorded;
+  }
+
+  /** Writes a change to the affected issues and clears what it replaces. */
+  async function record(change, impacts) {
+    const { pageId, decisionId } = change;
+    const found = new Map(impacts.map((i) => [i.key, i]));
+    const previous = [...((await store.getImpacted(pageId, decisionId)) ?? []), ...(await api.taggedIssues(pageId))];
+    const keys = [...new Set([...found.keys(), ...previous])];
+    // Remembered first, so a half-finished run can still be cleaned up.
+    await store.saveImpacted(pageId, decisionId, keys);
+
+    for (const key of keys) {
+      const entries = await api.readImpacts(key);
+      const same = (e) => e.pageId === pageId && e.decisionId === decisionId;
+      const old = entries.find(same);
+      // Already recorded for this wording: keep any verdict a person has given.
+      if (old?.mark === change.mark) continue;
+      const impact = found.get(key);
+      if (!old && !impact) continue;
+      const rest = entries.filter((e) => !same(e));
+      if (impact) {
+        const { level, score, evidence } = impact;
+        rest.unshift({ ...change, level, score, evidence, status: 'open' });
+      }
+      await api.writeImpacts(key, rest.slice(0, MAX_ENTRIES_PER_ISSUE));
+    }
+    await store.saveImpacted(pageId, decisionId, [...found.keys()]);
+  }
+
+  /** Reads page and decision text as the viewer. Null if they may not see it. */
+  function pageReader() {
+    const cache = new Map();
+    const read = (id, version) => {
+      const key = `${id}@${version ?? 'current'}`;
+      if (!cache.has(key)) cache.set(key, api.userPage(id, version));
+      return cache.get(key);
+    };
+    return async ({ pageId, decisionId, baseVersion, version }) => {
+      const current = await read(pageId);
+      if (!current) return null;
+      const [old, next] = await Promise.all([read(pageId, baseVersion), read(pageId, version)]);
+      if (!old || !next) return null;
+      const find = (page) => extractDecisions(page.doc).find((d) => d.id === decisionId)?.text;
+      const before = find(old);
+      if (!before) return null;
+      const after = find(next) ?? '';
+      return { pageTitle: current.title, pageUrl: current.url, before, after, kind: after ? 'changed' : 'removed' };
+    };
+  }
+
+  /** Lists changes with their affected issues, using only the viewer's access. */
+  async function listForViewer({ issueKey, pageId } = {}) {
+    const issues = issueKey
+      ? [await api.userIssue(issueKey)].filter(Boolean)
+      : await api.userImpactedIssues(pageId);
+    const changes = new Map();
+    for (const issue of issues) {
+      for (const entry of issue.entries) {
+        if (pageId && entry.pageId !== pageId) continue;
+        const id = `${entry.changeId}@${entry.baseVersion}`;
+        if (!changes.has(id)) changes.set(id, { entry, impacts: [] });
+        const { level, score, evidence, status } = entry;
+        changes.get(id).impacts.push({
+          key: issue.key, summary: issue.summary, issueStatus: issue.issueStatus, level, score, evidence, status,
+        });
+      }
+    }
+
+    const describe = pageReader();
+    const listed = await Promise.all(
+      [...changes.values()].map(async ({ entry, impacts }) => {
+        const details = await describe(entry);
+        if (!details) return null;
+        impacts.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+        const { changeId, pageId: id, version, detectedAt } = entry;
+        return { id: changeId, pageId: id, version, detectedAt, ...details, impacts };
+      }),
+    );
+    return listed.filter(Boolean).sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
+  }
+
+  /** Records a person's verdict, as that person. Confirming also comments. */
+  async function decide({ changeId, issueKey, verdict }) {
+    if (verdict !== 'confirmed' && verdict !== 'dismissed') throw new Error('Unknown verdict');
+    if (!ISSUE_KEY.test(issueKey ?? '')) throw new Error('Unknown issue');
+    const issue = await api.userIssue(issueKey);
+    if (!issue) throw new Error('You do not have access to this');
+    const entry = issue.entries.find((e) => e.changeId === changeId);
+    if (!entry) throw new Error('This decision has changed again. Reload to see the latest.');
+    const details = await pageReader()(entry);
+    if (!details) throw new Error('You do not have access to this');
+    if (entry.status !== 'open') return entry;
+
+    const withStatus = (status) => issue.entries.map((e) => (e === entry ? { ...e, status } : e));
+    // Saved before commenting, so a refused save can never lead to repeat comments.
+    await api.userWriteImpacts(issueKey, withStatus(verdict));
+    if (verdict === 'confirmed') {
+      try {
+        await api.addComment(issueKey, details);
+      } catch (error) {
+        await api.userWriteImpacts(issueKey, withStatus('open'));
+        throw error;
+      }
+    }
+    return { ...entry, status: verdict };
+  }
+
+  return { analyzePage, listForViewer, decide };
+}

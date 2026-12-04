@@ -1,0 +1,146 @@
+import api, { route } from '@forge/api';
+
+const FIELDS = ['summary', 'description', 'status', 'labels'];
+const MAX_CANDIDATES = 300;
+const MAX_LISTED = 100;
+// Must match the jira:entityProperty module in manifest.yml.
+const PROPERTY = 'ripple';
+const PAGE_FIELD = 'ripplePage';
+
+const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
+
+async function json(response, action) {
+  if (!response.ok) throw new Error(`${action} failed with status ${response.status}`);
+  return response.json();
+}
+
+async function search(client, body, max) {
+  const issues = [];
+  let nextPageToken;
+  do {
+    const data = await json(
+      await client.requestJira(route`/rest/api/3/search/jql`, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ ...body, maxResults: 100, ...(nextPageToken && { nextPageToken }) }),
+      }),
+      'Jira search',
+    );
+    issues.push(...(data.issues ?? []));
+    nextPageToken = data.nextPageToken;
+  } while (nextPageToken && issues.length < max);
+  return issues;
+}
+
+const pageClause = (pageId) => {
+  if (!pageId) return `${PAGE_FIELD} is not EMPTY`;
+  if (!/^\d+$/.test(pageId)) throw new Error('Page ID must be numeric');
+  return `${PAGE_FIELD} = "${pageId}"`;
+};
+
+const pageRoute = (pageId, version) =>
+  version
+    ? route`/wiki/api/v2/pages/${pageId}?body-format=atlas_doc_format&version=${version}`
+    : route`/wiki/api/v2/pages/${pageId}?body-format=atlas_doc_format`;
+
+const toPage = (page, version) => ({
+  title: page.title,
+  version: version ?? page.version.number,
+  url: `${page._links?.base ?? ''}${page._links?.webui ?? ''}`,
+  doc: JSON.parse(page.body?.atlas_doc_format?.value || '{}'),
+});
+
+const toIssue = (issue) => ({
+  key: issue.key,
+  summary: issue.fields?.summary ?? '',
+  issueStatus: issue.fields?.status?.name ?? '',
+  entries: issue.properties?.[PROPERTY]?.entries ?? [],
+});
+
+async function writeProperty(client, issueKey, entries) {
+  const target = route`/rest/api/3/issue/${issueKey}/properties/${PROPERTY}`;
+  const response = entries.length
+    ? await client.requestJira(target, {
+        method: 'PUT',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ pageIds: [...new Set(entries.map((e) => e.pageId))], entries }),
+      })
+    : await client.requestJira(target, { method: 'DELETE' });
+  if (!response.ok) throw new Error(`Saving to ${issueKey} failed with status ${response.status}`);
+}
+
+/**
+ * Analysis runs as the app. Anything shown to, or written for, a person runs
+ * as that person.
+ */
+export const atlassian = {
+  async getPage(pageId, version) {
+    const response = await api.asApp().requestConfluence(pageRoute(pageId, version));
+    return toPage(await json(response, 'Reading the page'), version);
+  },
+
+  async userPage(pageId, version) {
+    const response = await api.asUser().requestConfluence(pageRoute(pageId, version));
+    if (response.status === 403 || response.status === 404) return null;
+    return toPage(await json(response, 'Reading the page'), version);
+  },
+
+  searchIssues: (jql) => search(api.asApp(), { jql, fields: FIELDS }, MAX_CANDIDATES),
+
+  async taggedIssues(pageId) {
+    const issues = await search(api.asApp(), { jql: pageClause(pageId), fields: ['summary'] }, MAX_CANDIDATES);
+    return issues.map((issue) => issue.key);
+  },
+
+  async readImpacts(issueKey) {
+    const response = await api.asApp().requestJira(route`/rest/api/3/issue/${issueKey}/properties/${PROPERTY}`);
+    // No property yet, or the issue has gone.
+    if (response.status === 404) return [];
+    return (await json(response, `Reading ${issueKey}`)).value?.entries ?? [];
+  },
+
+  writeImpacts: (issueKey, entries) => writeProperty(api.asApp(), issueKey, entries),
+
+  userWriteImpacts: (issueKey, entries) => writeProperty(api.asUser(), issueKey, entries),
+
+  async userIssue(issueKey) {
+    const response = await api
+      .asUser()
+      .requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary,status&properties=${PROPERTY}`);
+    if (response.status === 403 || response.status === 404) return null;
+    return toIssue(await json(response, `Reading ${issueKey}`));
+  },
+
+  async userImpactedIssues(pageId) {
+    const body = {
+      jql: `${pageClause(pageId)} ORDER BY updated DESC`,
+      fields: ['summary', 'status'],
+      properties: [PROPERTY],
+    };
+    return (await search(api.asUser(), body, MAX_LISTED)).map(toIssue);
+  },
+
+  async addComment(issueKey, change) {
+    const paragraph = (text) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+    const now = change.after ? `Now: ${change.after}` : 'The decision was removed from the page.';
+    const body = {
+      type: 'doc',
+      version: 1,
+      content: [
+        paragraph(`Ripple: a decision this issue depends on changed on "${change.pageTitle}".`),
+        paragraph(`Before: ${change.before}`),
+        paragraph(now),
+        {
+          type: 'paragraph',
+          content: [{ type: 'text', text: 'Open the decision page', marks: [{ type: 'link', attrs: { href: change.pageUrl } }] }],
+        },
+      ],
+    };
+    const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ body }),
+    });
+    await json(response, 'Adding the comment');
+  },
+};
