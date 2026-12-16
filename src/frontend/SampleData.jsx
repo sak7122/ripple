@@ -101,6 +101,10 @@ export function SampleData({ onChanged }) {
             <Text>The decision page says: {sample.decision}</Text>
             <Link href={sample.pageUrl} openNewTab>{sample.title}</Link>
             <Text>Made issues {sample.issueKeys.join(', ')}. Two follow the decision, one is unrelated, and one is waiting on the first.</Text>
+            <Text>
+              The first two come with sample code data, as if a CI pipeline had reported on them: one is in an open
+              pull request and one is already in production.
+            </Text>
             <Text>Now change the decision, as a team would after a design review.</Text>
             <Inline space="space.100">
               <Button appearance="primary" isDisabled={busy} onClick={change}>Change the decision</Button>

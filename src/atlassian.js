@@ -1,4 +1,5 @@
 import api, { route } from '@forge/api';
+import { commentDoc } from './core/comment.js';
 
 const FIELDS = ['summary', 'description', 'status', 'labels'];
 const MAX_CANDIDATES = 300;
@@ -241,22 +242,7 @@ export const atlassian = {
   },
 
   async addComment(issueKey, change) {
-    const paragraph = (text) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
-    const now = change.after ? `Now: ${change.after}` : 'The decision was removed from the page.';
-    const body = {
-      type: 'doc',
-      version: 1,
-      content: [
-        paragraph(`Ripple: a decision this issue depends on changed on "${change.pageTitle}".`),
-        paragraph(`Before: ${change.before}`),
-        paragraph(now),
-        ...(change.decision ? [paragraph(`What to do: ${change.decision.action}. ${change.decision.why}`)] : []),
-        {
-          type: 'paragraph',
-          content: [{ type: 'text', text: 'Open the decision page', marks: [{ type: 'link', attrs: { href: change.pageUrl } }] }],
-        },
-      ],
-    };
+    const body = commentDoc(change, { includeWording: change.includeWording });
     const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
       method: 'POST',
       headers: JSON_HEADERS,

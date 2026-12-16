@@ -6,15 +6,22 @@ import { createService } from '../src/service.js';
 
 /** Fake Confluence and Jira that keep what the sample button creates. */
 function setup() {
-  const state = { indexed: true, pages: new Map(), issues: new Map(), properties: new Map(), edits: 0, searches: [], links: [], failLink: false };
+  const state = { indexed: true, pages: new Map(), issues: new Map(), properties: new Map(), code: new Map(), edits: 0, searches: [], links: [], failLink: false, failCode: false };
   const page = (id, version) => {
     const versions = state.pages.get(id);
     if (!versions) return null;
     const v = version ?? versions.docs.length;
     return { title: versions.title, version: v, url: `https://x/wiki/spaces/S/pages/${id}`, doc: versions.docs[v - 1] };
   };
-  const asSearchHit = ([key, fields]) => ({ key, fields });
+  const asSearchHit = ([key, fields]) => ({ key, fields, properties: { 'ripple-code': state.code.get(key) } });
   const api = {
+    writeCode: async (key, code) => {
+      if (state.failCode) throw new Error('property refused');
+      state.code.set(key, structuredClone(code));
+    },
+    userImpactedIssues: async () => [...state.properties].map(([key, entries]) => ({
+      id: key.split('-')[1], key, summary: state.issues.get(key).summary, issueStatus: 'To Do', entries: structuredClone(entries), code: state.code.get(key),
+    })),
     userSpaces: async () => [{ id: '7', key: 'S', name: 'Team' }],
     userProjects: async () => [{ key: 'PAY', name: 'Payments' }],
     createUserPage: async (spaceId, title, doc) => {
@@ -156,4 +163,37 @@ test('the sample still loads on a site with no Blocks link type', async () => {
   const { pageId, issueKeys } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
   assert.equal(issueKeys.length, 4);
   assert.equal((await sample.change({ pageId })).ready, true);
+});
+
+test('a judge sees what Ripple says about code, without connecting a code host', async () => {
+  const { sample, service } = setup();
+  const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  await sample.change({ pageId });
+  const [seen] = await service.listForViewer();
+  const actions = Object.fromEntries(seen.impacts.map((i) => [i.key, i.decision.action]));
+  assert.deepEqual(actions, { 'PAY-1': 'Hold the merge', 'PAY-2': 'Plan a migration' });
+});
+
+test('the made-up code is labelled as sample wherever it is shown', async () => {
+  const { sample, service } = setup();
+  const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  await sample.change({ pageId });
+  const [seen] = await service.listForViewer();
+  for (const impact of seen.impacts) {
+    assert.match(impact.code.path[0], /\(sample\)/);
+    assert.ok(impact.code.files.every((file) => file.startsWith('sample/')));
+  }
+});
+
+test('only the two flagged sample issues get code data', async () => {
+  const { sample, state } = setup();
+  await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  assert.deepEqual([...state.code.keys()], ['PAY-1', 'PAY-2']);
+});
+
+test('the sample still works where Ripple cannot save code data', async () => {
+  const { sample, state } = setup();
+  state.failCode = true;
+  const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  assert.deepEqual((await sample.change({ pageId })).found, ['PAY-1', 'PAY-2']);
 });

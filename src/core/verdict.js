@@ -26,5 +26,6 @@ export function decide(link, stage) {
   const row = link && (ACTIONS[link.kind][stage] ?? ACTIONS[link.kind].none);
   if (!row) return { action: 'Read the ticket', why: 'Only the wording matches. No code has been linked to the change.' };
   const [action, why] = row;
-  return { action, why: `${why} ${link.path.join(' → ')}` };
+  // `reason` is `why` without the route, which ends in a word from the decision.
+  return { action, reason: why, why: `${why} ${link.path.join(' → ')}` };
 }

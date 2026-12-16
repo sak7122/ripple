@@ -6,6 +6,17 @@ const LIKELY = 50;
 const POSSIBLE = 30;
 const CODE_SCORE = { direct: 70, downstream: 55 };
 
+// Technologies whose names are also ordinary English words.
+const EVERYDAY = new Set(['rest', 'soap', 'acid', 'lamp', 'spa']);
+
+/** When a decision says REST, "the rest of the docs" in a ticket is not a mention of it. */
+function mentions(term, before, text) {
+  if (!EVERYDAY.has(term.key)) return true;
+  const acronym = new RegExp(`\\b${term.word.toUpperCase()}\\b`);
+  if (!acronym.test(before)) return true;
+  return acronym.test(text) || new RegExp(`\\b${term.word}\\s+(?:apis?|endpoints?)\\b`, 'i').test(text);
+}
+
 /**
  * Scores one Jira issue against one changed decision. Returns null when there
  * is not enough evidence to bother a person with it.
@@ -24,7 +35,7 @@ export function scoreIssue(change, issue, pageId) {
   const linked = adfUrls(issue.fields?.description).some((url) =>
     new RegExp(`/pages/${pageId}(?:\\D|$)`).test(url),
   );
-  const oldHits = removed.filter((t) => words.has(t.key));
+  const oldHits = removed.filter((t) => words.has(t.key) && mentions(t, change.before, text));
   const topicHits = kept.filter((t) => words.has(t.key));
   const newHits = added.filter((t) => words.has(t.key));
 

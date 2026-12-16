@@ -44,7 +44,8 @@ export function terms(text) {
   const result = new Map();
   const words = (text ?? '').toLowerCase().match(/[a-z0-9]+(?:[.\-_][a-z0-9]+)*/g) ?? [];
   for (const word of words) {
-    if (word.length < 2 || STOP_WORDS.has(word)) continue;
+    // One letter says nothing. One digit can be the whole decision ("retry 3 times").
+    if ((word.length < 2 && !/\d/.test(word)) || STOP_WORDS.has(word)) continue;
     const key = stem(word);
     if (!result.has(key)) result.set(key, word);
   }

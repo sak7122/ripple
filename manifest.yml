@@ -93,6 +93,14 @@ modules:
       resolver:
         function: resolver
 
+  # On the decision page itself. Closes itself where nothing is flagged.
+  confluence:pageBanner:
+    - key: ripple-banner
+      resource: banner
+      render: native
+      resolver:
+        function: resolver
+
   action:
     - key: list-decision-impacts
       name: List decision impacts
@@ -175,6 +183,8 @@ resources:
     path: src/frontend/panel.jsx
   - key: overview
     path: src/frontend/overview.jsx
+  - key: banner
+    path: src/frontend/banner.jsx
 
 permissions:
   scopes:

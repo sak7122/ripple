@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { contextFromReport } from './core/code.js';
 
 const SPACE_ID = /^\d+$/;
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]*$/;
@@ -17,10 +18,12 @@ export const SAMPLE = {
       summary: 'Build REST endpoints for the payments API',
       text: 'Add REST endpoints for refunds and captures in the payments API, as agreed on the design page.',
       linked: true,
+      code: { stage: 'review', file: 'sample/payments-api/refunds.js' },
     },
     {
-      summary: 'Write REST client examples for the payments API docs',
-      text: 'Show a REST call for each payments API endpoint in the developer docs.',
+      summary: 'Send refund status to merchants from the payments API',
+      text: 'Merchants poll a REST endpoint in the payments API to see whether a refund has gone through.',
+      code: { stage: 'live', environment: 'Production', file: 'sample/payments-api/status.js' },
     },
     {
       summary: 'Plan the team offsite agenda',
@@ -33,6 +36,15 @@ export const SAMPLE = {
     },
   ],
 };
+
+// What a pipeline would have reported for an issue's code, made up for the sample and named so.
+const SAMPLE_MAP = {
+  components: {
+    'payments-api (sample)': { paths: ['sample/payments-api/'], uses: ['rest'], about: ['payments', 'api'] },
+  },
+};
+const sampleCode = ({ stage, environment = '', file }) =>
+  contextFromReport({ repo: 'Ripple sample data', stage, environment, map: SAMPLE_MAP, files: [{ path: file, words: ['refund'] }] });
 
 const paragraph = (content) => ({ type: 'paragraph', content });
 const text = (value, marks) => ({ type: 'text', text: value, ...(marks && { marks }) });
@@ -99,6 +111,15 @@ export function createSample({ api, store, service, now = () => new Date().toISO
       issueKeys.push(await api.createUserIssue(projectKey, issueTypeId, issue.summary, issueDoc(issue, page.url)));
     }
     await store.saveSample(page.id, { title, decisionId, issueKeys, projectKey, createdAt: now() });
+    for (const [index, issue] of SAMPLE.issues.entries()) {
+      if (!issue.code) continue;
+      try {
+        await api.writeCode(issueKeys[index], sampleCode(issue.code));
+      } catch (error) {
+        // Without it the issues are still flagged, on their wording alone.
+        console.warn(error.message);
+      }
+    }
     for (const [index, issue] of SAMPLE.issues.entries()) {
       if (issue.blockedBy === undefined) continue;
       try {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { diffDecisions, extractDecisions, withDecisionFrom } from './core/decisions.js';
+import { diffDecisions, extractDecisions, onlyAdds, withDecisionFrom } from './core/decisions.js';
 import { codeLink } from './core/code.js';
 import { candidateQueries, rankImpacts } from './core/matcher.js';
 import { decide as decideAction } from './core/verdict.js';
@@ -30,10 +30,10 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     if (!before) before = baseVersion > 0 ? extractDecisions((await api.getPage(pageId, baseVersion)).doc) : [];
     const after = extractDecisions(page.doc);
     const sample = await store.getSample(pageId);
+    const textAt = decisionReader(pageId);
     const recorded = [];
 
     for (const diff of diffDecisions(before, after)) {
-      const issues = await candidates(diff, sample);
       const change = {
         changeId: `${pageId}-${diff.id}-${page.version}`,
         pageId,
@@ -43,8 +43,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
         mark: fingerprint(diff.after),
         detectedAt: now(),
       };
-      const impacts = rankImpacts(diff, issues, pageId);
-      await record(change, impacts);
+      const impacts = await record(change, diff, sample, textAt);
       recorded.push({ ...change, impacts });
     }
 
@@ -86,31 +85,85 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     return [...found.values()];
   }
 
-  /** Writes a change to the affected issues and clears what it replaces. */
-  async function record(change, impacts) {
+  /** How one decision was worded in any version of the page, or null if that cannot be read. */
+  function decisionReader(pageId) {
+    const cache = new Map();
+    return async (version, decisionId) => {
+      if (!cache.has(version)) cache.set(version, api.getPage(pageId, version).catch(() => null));
+      const page = await cache.get(version);
+      return (page && extractDecisions(page.doc).find((d) => d.id === decisionId)?.text) || null;
+    };
+  }
+
+  /**
+   * Writes a change to the affected issues and clears what it replaces. Work flagged by
+   * an earlier edit is compared with the wording from before that edit as well: it does
+   * not stop following REST because someone later reworded "use gRPC".
+   */
+  async function record(change, diff, sample, textAt) {
     const { pageId, decisionId } = change;
-    const found = new Map(impacts.map((i) => [i.key, i]));
+    const same = (e) => e.pageId === pageId && e.decisionId === decisionId;
     const previous = [...((await store.getImpacted(pageId, decisionId)) ?? []), ...(await api.taggedIssues(pageId))];
+    const existing = new Map();
+    for (const key of new Set(previous)) existing.set(key, await api.readImpacts(key));
+
+    const impactsOf = async (d) => new Map(rankImpacts(d, await candidates(d, sample), pageId).map((i) => [i.key, i]));
+    const latest = await impactsOf(diff);
+    const earlier = new Map();
+    for (const entries of existing.values()) {
+      const base = entries.find(same)?.baseVersion;
+      if (base === undefined || base === change.baseVersion || earlier.has(base)) continue;
+      const text = await textAt(base, decisionId);
+      const [since] = text ? diffDecisions([{ id: decisionId, text }], diff.after ? [{ id: decisionId, text: diff.after }] : []) : [];
+      earlier.set(base, since ? await impactsOf(since) : new Map());
+    }
+
+    const found = new Map();
+    for (const [baseVersion, impacts] of [[change.baseVersion, latest], ...earlier]) {
+      for (const [key, impact] of impacts) if (!found.has(key)) found.set(key, { impact, baseVersion });
+    }
+    // An issue stays with the wording it was first flagged against, while that still fits.
+    for (const [key, entries] of existing) {
+      const base = entries.find(same)?.baseVersion;
+      const impact = earlier.get(base)?.get(key);
+      if (impact) found.set(key, { impact, baseVersion: base });
+    }
+
     const keys = [...new Set([...found.keys(), ...previous])];
     // Remembered first, so a half-finished run can still be cleaned up.
     await store.saveImpacted(pageId, decisionId, keys);
 
     for (const key of keys) {
-      const entries = await api.readImpacts(key);
-      const same = (e) => e.pageId === pageId && e.decisionId === decisionId;
+      const entries = existing.get(key) ?? (await api.readImpacts(key));
       const old = entries.find(same);
       // Already recorded for this wording: keep any verdict a person has given.
       if (old?.mark === change.mark) continue;
-      const impact = found.get(key);
-      if (!old && !impact) continue;
+      const match = found.get(key);
+      if (!old && !match) continue;
       const rest = entries.filter((e) => !same(e));
-      if (impact) {
-        const { level, score, evidence } = impact;
-        rest.unshift({ ...change, level, score, evidence, status: 'open' });
+      if (match) {
+        const { level, score, evidence } = match.impact;
+        rest.unshift({
+          ...change,
+          baseVersion: match.baseVersion,
+          level,
+          score,
+          evidence,
+          status: await verdictToKeep(old, match.baseVersion, diff, textAt),
+          ...(old?.commentId && { commentId: old.commentId }),
+        });
       }
       await api.writeImpacts(key, rest.slice(0, MAX_ENTRIES_PER_ISSUE));
     }
     await store.saveImpacted(pageId, decisionId, [...found.keys()]);
+    return [...found.values()].map(({ impact }) => impact).sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+  }
+
+  /** A person's verdict stands while the decision only gains detail. Anything more asks again. */
+  async function verdictToKeep(old, baseVersion, diff, textAt) {
+    if (!old || old.status === 'open' || old.baseVersion !== baseVersion || !diff.after) return 'open';
+    const judged = await textAt(old.version, old.decisionId);
+    return judged && onlyAdds(judged, diff.after) ? old.status : 'open';
   }
 
   /** Reads page and decision text as the viewer. Null if they may not see it. */
@@ -169,6 +222,20 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     return listed.filter(Boolean).sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
   }
 
+  /** What the banner on a decision page says to this viewer, or null for no banner. */
+  async function bannerFor(pageId) {
+    if (!/^\d+$/.test(pageId ?? '')) return null;
+    const tickets = new Map();
+    for (const change of await listForViewer({ pageId })) {
+      for (const { key, summary, status, decision } of change.impacts) {
+        if (status !== 'dismissed' && !tickets.has(key)) tickets.set(key, { key, summary, action: decision.action });
+      }
+    }
+    if (!tickets.size) return null;
+    const count = tickets.size === 1 ? '1 ticket' : `${tickets.size} tickets`;
+    return { title: `${count} may still follow an older version of a decision on this page`, tickets: [...tickets.values()] };
+  }
+
   function judge(change, context) {
     const link = codeLink(change, context);
     if (!link) return { code: null, decision: decideAction(null) };
@@ -177,7 +244,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
   }
 
   /** Records a person's verdict, as that person. Confirming also comments. */
-  async function decide({ changeId, issueKey, verdict }) {
+  async function decide({ changeId, issueKey, verdict, includeWording }) {
     if (verdict !== 'confirmed' && verdict !== 'dismissed') throw new Error('Unknown verdict');
     if (!ISSUE_KEY.test(issueKey ?? '')) throw new Error('Unknown issue');
     const issue = await api.userIssue(issueKey);
@@ -194,7 +261,12 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     if (verdict === 'confirmed') {
       let commentId;
       try {
-        commentId = await api.addComment(issueKey, { ...details, decision: judge(details, issue.code).decision });
+        commentId = await api.addComment(issueKey, {
+          ...details,
+          pageId: entry.pageId,
+          includeWording: includeWording === true,
+          decision: judge(details, issue.code).decision,
+        });
       } catch (error) {
         await api.userWriteImpacts(issueKey, withStatus('open'));
         throw error;
@@ -251,5 +323,5 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     await store.saveImpacted(pageId, decisionId, []);
   }
 
-  return { analyzePage, listForViewer, decide, reset };
+  return { analyzePage, listForViewer, bannerFor, decide, reset };
 }

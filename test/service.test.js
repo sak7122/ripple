@@ -376,3 +376,99 @@ function trashable() {
   };
   return { api, service: createService({ api, store }) };
 }
+
+/** REST became gRPC and was flagged; `edit` publishes whatever the team writes next. */
+async function flagged() {
+  const world = setup();
+  const [{ changeId }] = await world.service.analyzePage('99');
+  const edit = async (text) => {
+    world.state.current += 1;
+    world.versions[world.state.current] = text;
+    await world.service.analyzePage('99');
+    return world.service.listForViewer();
+  };
+  return { ...world, changeId, edit };
+}
+const statuses = (listed) => listed.flatMap((c) => c.impacts.map((i) => `${i.key} ${i.status}`)).sort();
+
+test('rewording the new decision keeps work flagged against the old one', async () => {
+  const { edit } = await flagged();
+  const listed = await edit('Use gRPC for the public payments API');
+  assert.deepEqual(statuses(listed), ['PAY-1 open', 'PAY-2 open']);
+  assert.equal(listed[0].before, 'Use REST for the payments API');
+  assert.equal(listed[0].after, 'Use gRPC for the public payments API');
+});
+
+test('a verdict survives wording being added to the decision it was given on', async () => {
+  const { service, changeId, edit } = await flagged();
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'confirmed' });
+  await service.decide({ changeId, issueKey: 'PAY-2', verdict: 'dismissed' });
+  assert.deepEqual(statuses(await edit('Use gRPC for the public payments API')), ['PAY-1 confirmed', 'PAY-2 dismissed']);
+  assert.deepEqual(statuses(await edit('Use gRPC for the public payments API from March')), ['PAY-1 confirmed', 'PAY-2 dismissed']);
+});
+
+test('a materially different decision asks for review again', async () => {
+  const { service, changeId, edit } = await flagged();
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'dismissed' });
+  const listed = await edit('Use GraphQL for the payments API');
+  assert.deepEqual(statuses(listed), ['PAY-1 open', 'PAY-2 open']);
+  assert.equal(listed[0].before, 'Use REST for the payments API');
+});
+
+test('putting the old wording back by hand clears the flags', async () => {
+  const { edit } = await flagged();
+  assert.deepEqual(await edit('Use REST for the payments API'), []);
+});
+
+test('deleting the decision after it changed still shows what the work was following', async () => {
+  const { edit, versions, state } = await flagged();
+  await edit('Use gRPC for the public payments API');
+  versions[state.current + 1] = undefined;
+  const listed = await edit(undefined);
+  assert.deepEqual(statuses(listed), ['PAY-1 open', 'PAY-2 open']);
+  assert.equal(listed[0].before, 'Use REST for the payments API');
+  assert.equal(listed[0].kind, 'removed');
+});
+
+test('the decision wording goes into the comment only when the person ticks the box', async () => {
+  for (const [includeWording, expected] of [[undefined, false], [false, false], ['yes', false], [true, true]]) {
+    const { service, comments } = carts();
+    const [{ changeId }] = await service.analyzePage('7');
+    await service.decide({ changeId, issueKey: 'OB-2', verdict: 'confirmed', includeWording });
+    assert.equal(comments[0].change.includeWording, expected);
+    assert.equal(comments[0].change.pageId, '7');
+  }
+});
+
+test('the decision page says how many tickets may still follow the old version', async () => {
+  const { service } = carts();
+  await service.analyzePage('7');
+  const banner = await service.bannerFor('7');
+  assert.equal(banner.title, '4 tickets may still follow an older version of a decision on this page');
+  assert.deepEqual(
+    banner.tickets.find((t) => t.key === 'OB-2'),
+    { key: 'OB-2', summary: 'Add failover', action: 'Plan a migration' },
+  );
+});
+
+test('a ticket marked not affected drops out of the banner, and one ticket is singular', async () => {
+  const { service, changeId } = await flagged();
+  await service.decide({ changeId, issueKey: 'PAY-2', verdict: 'dismissed' });
+  const banner = await service.bannerFor('99');
+  assert.equal(banner.title, '1 ticket may still follow an older version of a decision on this page');
+  assert.deepEqual(banner.tickets.map((t) => t.key), ['PAY-1']);
+});
+
+test('there is no banner on a page with nothing flagged, or for someone who cannot see it', async () => {
+  const { service, state } = setup();
+  assert.equal(await service.bannerFor('99'), null);
+  await service.analyzePage('99');
+  state.pageHidden = true;
+  assert.equal(await service.bannerFor('99'), null);
+});
+
+test('the banner is only asked about a real page ID', async () => {
+  const { service } = setup();
+  assert.equal(await service.bannerFor(undefined), null);
+  assert.equal(await service.bannerFor('99 OR 1=1'), null);
+});

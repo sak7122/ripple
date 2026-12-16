@@ -73,3 +73,40 @@ test('builds a candidate query over open issues without injectable text', () => 
   for (const term of jql.match(/text ~ "[^"]*"/g)) assert.match(term, /^text ~ "[a-z0-9 ]+"$/);
   assert.equal(candidateQueries({ before: 'to the', after: '' }), null);
 });
+
+const diffOf = (before, after) => diffDecisions([{ id: 'a', text: before }], [{ id: 'a', text: after }]);
+const flags = (before, after, summary) => scoreIssue(diffOf(before, after)[0], issue('X-1', summary), '99') !== null;
+
+test('a changed number is a changed decision, even a single digit', () => {
+  assert.equal(diffOf('Retry failed payments 3 times', 'Retry failed payments 5 times').length, 1);
+  assert.equal(diffOf('Keep audit logs for 1 year', 'Keep audit logs for 7 years').length, 1);
+  assert.ok(flags('Retry failed payments 3 times', 'Retry failed payments 5 times', 'Retry failed payments 3 times in the worker'));
+});
+
+test('the English word "rest" is not the REST in a decision', () => {
+  const [before, after] = ['Use REST for the payments API', 'Use gRPC for the payments API'];
+  assert.ok(!flags(before, after, 'Finish the rest of the payments API docs'));
+  assert.ok(!flags(before, after, 'Fix payments API typo and do the rest later'));
+  assert.ok(flags(before, after, 'Build REST endpoints for the payments API'));
+  assert.ok(flags(before, after, 'Add a rest api for payments'));
+});
+
+test('a decision that writes rest as an ordinary word still matches it', () => {
+  assert.ok(flags('Give support a rest day every week', 'Give support a free afternoon every week', 'Plan the support rest day'));
+});
+
+test('ruling something out drops it, although the word is still on the page', () => {
+  assert.ok(flags('Use Redis for carts', 'Do not use Redis for carts', 'Cache carts in Redis'));
+  assert.ok(flags('Use Redis for carts', 'Use Postgres for carts, not Redis', 'Cache carts in Redis'));
+  assert.ok(flags('Use Redis for carts', 'Use Postgres instead of Redis for carts', 'Cache carts in Redis'));
+  assert.ok(flags('Use Redis for carts', 'Don’t use Redis for carts', 'Cache carts in Redis'));
+  assert.ok(flags('Use Redis for carts', 'Never store carts in Redis', 'Cache carts in Redis'));
+});
+
+test('something that was already ruled out is not dropped a second time', () => {
+  assert.ok(!flags('Use Postgres for carts, not Redis', 'Use Postgres 16 for carts, not Redis', 'Cache carts in Redis'));
+});
+
+test('ruling something out does not flag work that never mentions it', () => {
+  assert.ok(!flags('Use Redis for carts', 'Do not use Redis for carts', 'Restyle the carts page'));
+});

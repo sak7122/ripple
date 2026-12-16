@@ -9,8 +9,10 @@ Ripple finds that work, shows why it matched, and lets a person confirm before a
 2. Edit a decision and publish again.
 3. Ripple compares versions, searches open Jira issues and finished ones that shipped code, and records likely
    and possible impacts.
-4. Review them in the **Ripple** page in Confluence or the **Ripple** panel on a Jira issue.
-   *Confirm* adds a comment as you. *Not affected* dismisses it.
+4. Review them in the **Ripple** page in Confluence or the **Ripple** panel on a Jira issue. The decision page
+   itself shows a banner with the tickets that may still follow an older version.
+   *Confirm* adds a comment as you, with a link to the decision page. The page's title and wording go into the
+   comment only if you tick the box for that. *Not affected* dismisses it.
 5. Press **Show blast radius** on an affected issue to see what else the change reaches, read live from
    Atlassian Teamwork Graph. It starts with **how far the old decision got**, because that decides what to do:
    no code yet, in an open pull request, merged, deployed, or live in production. Below that are linked work
@@ -59,7 +61,8 @@ The web trigger is static, so the app stays eligible for Runs on Atlassian.
 To see it work without writing your own decision, open the **Ripple** page in Confluence and press
 **Try with sample data**. It makes a decision page and four Jira issues as you, then **Change the decision**
 edits the page so Ripple flags the two issues that follow the old wording and leaves the unrelated one alone.
-The fourth is blocked by the first flagged issue, so it appears in that issue's blast radius.
+The fourth is blocked by the first flagged issue, so it appears in that issue's blast radius. The two flagged
+issues come with sample code data, so they show *Hold the merge* and *Plan a migration* with no pipeline set up.
 
 The Ripple Rovo agent and two actions (also exposed through `rovo:mcp`) answer questions about the same data.
 
@@ -67,8 +70,8 @@ Matching is rule-based (dropped wording, shared topic, links to the page), so it
 
 Each impact is saved on its Jira issue as the `ripple` issue property, indexed for JQL as `ripplePage`,
 so Jira and Confluence read the same data however Forge splits app storage between them. The property holds page and version references,
-evidence taken from the issue, and the review verdict. Decision text is not copied into Jira: it is read
-from Confluence as the person viewing, so page and issue permissions both apply.
+evidence, and the review verdict. Decision text is read from Confluence as the person viewing, so page and
+issue permissions both apply, and it is copied into a Jira comment only when the person confirming asks for that.
 
 ## Develop
 

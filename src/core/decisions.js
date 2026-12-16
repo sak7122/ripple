@@ -64,10 +64,34 @@ function differs(a, b) {
   return signature(a) !== signature(b);
 }
 
+/** Whether `after` says everything `before` said, and at most adds to it. */
+export function onlyAdds(before, after) {
+  const next = terms(after);
+  const kept = [...terms(before).keys()].every((key) => next.has(key));
+  const was = ruledOut(before);
+  return kept && [...ruledOut(after)].every((key) => was.has(key));
+}
+
+const NEGATED = /\b(?:not|never|no longer|instead of|rather than|stop using|without|don['’]t|doesn['’]t|won['’]t)\b([^,.;:!?]*)/gi;
+
+/** The words a decision rules out: "not Redis", "instead of Redis", "never store carts in Redis". */
+function ruledOut(text) {
+  const keys = new Set();
+  for (const match of (text ?? '').matchAll(NEGATED)) {
+    // What follows "for" or "until" is the circumstance, not the thing ruled out.
+    const clause = match[1].split(/\b(?:for|when|until|unless|but)\b/i)[0];
+    for (const key of terms(clause).keys()) keys.add(key);
+  }
+  return keys;
+}
+
 /** Splits a change into the words that were dropped, introduced and kept. */
 export function changedTerms({ before, after }) {
   const old = terms(before);
   const next = terms(after);
+  // "Do not use Redis" drops Redis, although the word is still on the page.
+  const was = ruledOut(before);
+  for (const key of ruledOut(after)) if (!was.has(key)) next.delete(key);
   const pick = (source, other, present) =>
     [...source].filter(([key]) => other.has(key) === present).map(([key, word]) => ({ key, word }));
   return {

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Button, Heading, Inline, Link, Lozenge, SectionMessage, Spinner, Stack, Text,
+  Box, Button, Checkbox, Heading, Inline, Link, Lozenge, SectionMessage, Spinner, Stack, Text,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { BlastRadius } from './BlastRadius.jsx';
@@ -9,6 +9,7 @@ import { Flow, stageLabel } from './Flow.jsx';
 const REVIEW = { confirmed: 'success', dismissed: 'default', open: 'moved' };
 
 function Impact({ change, impact, onDecide, busy, showIssue }) {
+  const [includeWording, setIncludeWording] = useState(false);
   return (
     <Stack space="space.050">
       <Inline space="space.100" alignBlock="center">
@@ -24,8 +25,15 @@ function Impact({ change, impact, onDecide, busy, showIssue }) {
       {impact.evidence.map((line) => <Text key={line}>• {line}</Text>)}
       {impact.status !== 'dismissed' && <BlastRadius issueId={impact.id} pageId={change.pageId} code={impact.code} />}
       {impact.status === 'open' && (
+        <Checkbox
+          label={`Put the old and new wording in the comment. Everyone who can see ${impact.key} will be able to read it.`}
+          isChecked={includeWording}
+          onChange={() => setIncludeWording(!includeWording)}
+        />
+      )}
+      {impact.status === 'open' && (
         <Inline space="space.100">
-          <Button appearance="primary" isDisabled={busy} onClick={() => onDecide(change.id, impact.key, 'confirmed')}>
+          <Button appearance="primary" isDisabled={busy} onClick={() => onDecide(change.id, impact.key, 'confirmed', includeWording)}>
             Confirm and comment
           </Button>
           <Button appearance="subtle" isDisabled={busy} onClick={() => onDecide(change.id, impact.key, 'dismissed')}>
@@ -84,7 +92,8 @@ export function ImpactList({ showIssue, refresh = 0 }) {
       setBusy(false);
     }
   };
-  const onDecide = (changeId, issueKey, verdict) => act('decide', { changeId, issueKey, verdict });
+  const onDecide = (changeId, issueKey, verdict, includeWording = false) =>
+    act('decide', { changeId, issueKey, verdict, includeWording });
   const onReset = (change) => act('resetDemo', { changeId: change.id, pageId: change.pageId });
 
   if (!changes && !error) return <Spinner label="Loading" />;

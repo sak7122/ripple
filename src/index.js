@@ -19,6 +19,8 @@ const contextIssue = (req) => req.context.extension?.issue?.key;
 
 resolver.define('listChanges', (req) => service.listForViewer({ issueKey: contextIssue(req) }));
 resolver.define('decide', (req) => service.decide(req.payload));
+// The page ID comes from Forge's context, like the issue key.
+resolver.define('pageBanner', (req) => service.bannerFor(req.context.extension?.content?.id));
 resolver.define('resetDemo', (req) => {
   if (req.context.moduleKey !== 'ripple-overview') throw new Error('A demo can only be reset from the Ripple page');
   return service.reset(req.payload);
