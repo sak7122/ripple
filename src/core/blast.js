@@ -1,4 +1,4 @@
-import { howFar } from './reach.js';
+import { howFar, withReported } from './reach.js';
 
 /**
  * How far a changed decision reaches beyond the issue Ripple flagged, read from
@@ -166,7 +166,10 @@ export function createBlastRadius({
 export async function blastForIssue(radius, { changes, issueKey, cloudId }) {
   for (const change of changes) {
     const impact = change.impacts.find((i) => i.key === issueKey && i.status !== 'dismissed');
-    if (impact) return radius({ cloudId, issueId: impact.id, pageId: change.pageId });
+    if (impact) {
+      const result = await radius({ cloudId, issueId: impact.id, pageId: change.pageId });
+      return impact.code ? { ...result, reach: withReported(result.reach, impact.code) } : result;
+    }
   }
   return null;
 }

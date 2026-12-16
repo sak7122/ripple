@@ -22,7 +22,7 @@ function Impact({ change, impact, onDecide, busy, showIssue }) {
         <Text><Text weight="bold">{impact.decision.action}.</Text> {impact.decision.why}</Text>
       )}
       {impact.evidence.map((line) => <Text key={line}>• {line}</Text>)}
-      {impact.status !== 'dismissed' && <BlastRadius issueId={impact.id} pageId={change.pageId} />}
+      {impact.status !== 'dismissed' && <BlastRadius issueId={impact.id} pageId={change.pageId} code={impact.code} />}
       {impact.status === 'open' && (
         <Inline space="space.100">
           <Button appearance="primary" isDisabled={busy} onClick={() => onDecide(change.id, impact.key, 'confirmed')}>

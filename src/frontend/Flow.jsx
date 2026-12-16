@@ -32,9 +32,11 @@ function Component({ component, calls }) {
   return (
     <Box xcss={branch}>
       <Stack space="space.075">
-        <Text>
-          {'└─ '}<Text weight="bold">{component.name}</Text>{calls ? `  calls ${calls}` : ''}
-        </Text>
+        <Inline space="space.075" alignBlock="center">
+          <Text>└─</Text>
+          <Text weight="bold">{component.name}</Text>
+          {calls && <Text>calls {calls}</Text>}
+        </Inline>
         {component.impacts.map((impact) => (
           <Box key={impact.key} xcss={branch}><Ticket impact={impact} /></Box>
         ))}

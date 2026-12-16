@@ -196,3 +196,12 @@ test('links are encoded, because Bitbucket puts braces in them and Rovo then can
   });
   assert.equal((await radius(ask)).pulls[0].url, 'https://bitbucket.org/%7B6a48afe0%7D/%7B98fbdf21%7D/pull-requests/1');
 });
+
+test('the blast radius of an issue counts how far its reported code got', async () => {
+  const { blastForIssue } = await import('../src/core/blast.js');
+  const radius = async () => ({ reach: { stage: 'none', label: 'No code linked yet' } });
+  const code = { stage: 'live', environment: 'Production' };
+  const changes = [{ pageId: '7', impacts: [{ key: 'OB-3', id: '3', status: 'open', code }] }];
+  const result = await blastForIssue(radius, { changes, issueKey: 'OB-3', cloudId: 'abc' });
+  assert.equal(result.reach.label, 'Live in production');
+});

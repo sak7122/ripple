@@ -27,6 +27,21 @@ export async function pullsFromJira(matches) {
   return [{ title: open ? 'Open pull request' : 'Closed pull request', status: open ? 'open' : 'closed', url: null }];
 }
 
+const ORDER = ['review', 'merged', 'deployed', 'live'];
+
+/**
+ * The further of what Jira knows and what a pipeline reported for the issue's code.
+ * Jira can lag behind a deployment, or have no code host connected at all.
+ */
+export function withReported(reach, code) {
+  if (!code || ORDER.indexOf(reach.stage) >= ORDER.indexOf(code.stage)) return reach;
+  if (code.stage === 'review') {
+    return { stage: 'review', label: 'Code not merged yet', advice: 'Hold the merge until the code is checked against the new decision.' };
+  }
+  if (code.stage === 'deployed') return stage('deployed', { label: `Deployed to ${code.environment || 'a test environment'}` });
+  return stage(code.stage);
+}
+
 export function howFar({ pulls, deployments, incomplete }) {
   const shipped = deployments.filter((d) => d.state === 'successful');
   if (shipped.some((d) => d.production)) return stage('live');

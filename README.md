@@ -145,13 +145,20 @@ Verified in development (17 December 2026, version 5.3.0), on a project of 30 is
 - The code context was produced by `ripple-report.mjs` from real branches, and written to the issues through
   the Jira API. JQL found the issues by `rippleUses`
 
-Not yet verified: reports arriving through the web trigger from a running pipeline, the flow view and per-issue
-decisions rendered in the browser, deployments and goals with real data (deployments are covered by unit tests), `rovo:mcp` after
+Verified in development (17 December 2026, version 5.8.0), with the same project pushed to Bitbucket and deployed
+by Bitbucket Pipelines:
+
+- The flow view and the per-issue decisions on the Confluence Ripple page
+- *Show blast radius* reads **Live in production** for the failover ticket, with its merged pull request and its
+  production deployment from Teamwork Graph
+- Teamwork Graph returns the open pull requests, and a successful staging deployment for the expiry ticket
+
+Not yet verified: code reports arriving through the web trigger from a running pipeline, goals with real data, `rovo:mcp` after
 the Teamwork Graph scopes were added, and behaviour for a second user with restricted access.
 
 ## Production
 
-1. `npm test` (97 tests) and `forge lint -e production`.
+1. `npm test` (101 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same

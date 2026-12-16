@@ -4,6 +4,7 @@ import {
 } from '@forge/react';
 import { requestTeamworkGraph } from '@forge/bridge';
 import { createBlastRadius } from '../core/blast.js';
+import { withReported } from '../core/reach.js';
 
 const radius = createBlastRadius({ query: requestTeamworkGraph });
 
@@ -44,7 +45,7 @@ function Reach({ reach }) {
 }
 
 /** Asked for on demand, so opening a list of impacts costs no graph calls. */
-export function BlastRadius({ issueId, pageId }) {
+export function BlastRadius({ issueId, pageId, code }) {
   const context = useProductContext();
   const [state, setState] = useState({ status: 'idle' });
 
@@ -71,7 +72,7 @@ export function BlastRadius({ issueId, pageId }) {
   return (
     <Box padding="space.150" backgroundColor="color.background.neutral">
       <Stack space="space.150" alignInline="start">
-        <Reach reach={reach} />
+        <Reach reach={withReported(reach, code)} />
         <Section title="Linked work">
           {linked.map((item) => (
             <Inline key={item.key} space="space.100" alignBlock="center" shouldWrap>

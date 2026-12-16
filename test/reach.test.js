@@ -95,3 +95,27 @@ test('Jira saying an issue has pull requests but none open gives a closed one', 
 test('Jira failing to answer is not read as no pull requests', async () => {
   await assert.rejects(pullsFromJira(async () => { throw new Error('400'); }), /400/);
 });
+
+test('code a pipeline reported as live is live, even before Jira has heard of it', async () => {
+  const { withReported } = await import('../src/core/reach.js');
+  const none = howFar({ pulls: [], deployments: [], incomplete: [] });
+  assert.equal(withReported(none, { stage: 'live', environment: 'Production' }).label, 'Live in production');
+  assert.equal(withReported(none, { stage: 'deployed', environment: 'Staging' }).label, 'Deployed to Staging');
+  assert.equal(withReported(none, { stage: 'merged' }).stage, 'merged');
+  assert.equal(withReported(none, { stage: 'review' }).label, 'Code not merged yet');
+});
+
+test('what Jira knows wins when it has gone further than the last report', async () => {
+  const { withReported } = await import('../src/core/reach.js');
+  const live = howFar({ pulls: [], deployments: [{ state: 'successful', production: true }], incomplete: [] });
+  assert.deepEqual(withReported(live, { stage: 'review' }), live);
+  const open = howFar({ pulls: [{ status: 'open' }], deployments: [], incomplete: [] });
+  assert.deepEqual(withReported(open, { stage: 'review' }), open);
+});
+
+test('a report answers when Jira could not', async () => {
+  const { withReported } = await import('../src/core/reach.js');
+  const unknown = howFar({ pulls: [], deployments: [], incomplete: ['pull requests'] });
+  assert.equal(withReported(unknown, { stage: 'review' }).stage, 'review');
+  assert.deepEqual(withReported(unknown, null), unknown);
+});
