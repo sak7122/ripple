@@ -66,8 +66,27 @@ Verified on a Cloud demo site (versions 2.2.0 to 2.4.0, 5 December 2026):
 Verified in development (16 December 2026): an external MCP client (Claude) listed the change and its
 confirmed impact through `rovo:mcp`.
 
-Not yet verified on a site: the single installation (`compatibility` block) and the sample data button,
-both added on 16 December 2026, and behaviour for a second user with restricted access.
+Verified in development (16 December 2026, versions 3.0.0 and 3.1.0):
+
+- One installation serves Jira and Confluence, and Rovo lists one Ripple agent in each
+- The sample data button flags its two dependent issues, leaves its third alone, and does not flag
+  other open issues that match the same wording
+- *Confirm and comment* from the Jira panel on a sample issue
+
+Not yet verified on a site: behaviour for a second user with restricted access.
+
+## Production
+
+1. `npm test` (24 tests) and `forge lint -e production`.
+2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
+3. `forge deploy -e production`
+4. Choose a site that does not have the development app installed. Both environments use the same
+   `ripple` issue property and both listen for page edits, so side by side they overwrite each other's
+   impacts, and the development app does not know which pages are production samples. To reuse the
+   development site, uninstall the development app and delete its test pages and issues first.
+5. `forge install -e production -s <site> -p Jira`, then `forge install -e production -s <site> -p Confluence`.
+6. `forge install list` should show one production installation connected to both.
+7. Smoke test: **Try with sample data**, **Change the decision**, then *Confirm and comment* on a flagged issue.
 
 ## Known limits
 
