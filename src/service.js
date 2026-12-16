@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { diffDecisions, extractDecisions } from './core/decisions.js';
-import { candidateJql, rankImpacts } from './core/matcher.js';
+import { codeLink } from './core/code.js';
+import { candidateQueries, rankImpacts } from './core/matcher.js';
+import { decide as decideAction } from './core/verdict.js';
 
 const MAX_ENTRIES_PER_ISSUE = 10;
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
@@ -15,7 +17,7 @@ const fingerprint = (text) => createHash('sha256').update(text).digest('hex').sl
  * issues themselves, where both can read them. Only references are stored there:
  * decision text is read from Confluence as the person looking at it.
  */
-export function createService({ api, store, now = () => new Date().toISOString() }) {
+export function createService({ api, store, now = () => new Date().toISOString(), log = console.warn }) {
   /** Compares a page with the last version Ripple saw and records the impact. */
   async function analyzePage(pageId) {
     const page = await api.getPage(pageId);
@@ -52,17 +54,36 @@ export function createService({ api, store, now = () => new Date().toISOString()
   }
 
   /**
-   * Open issues that might be affected by a change. A sample page may only ever
+   * Issues that might be affected by a change. A sample page may only ever
    * affect the issues the sample button made, never real work on the site. The
    * project clause keeps those issues within the search limit on a busy site.
    */
   async function candidates(diff, sample) {
-    const jql = candidateJql(diff);
+    const jql = candidateQueries(diff);
     if (!jql) return [];
-    if (!sample) return api.searchIssues(jql);
+    if (!sample) return search(jql);
     if (!sample.issueKeys.length) return [];
-    const issues = await api.searchIssues(`project = "${sample.projectKey}" AND ${jql}`);
+    const issues = await api.searchIssues(`project = "${sample.projectKey}" AND ${jql.open}`);
     return issues.filter((issue) => sample.issueKeys.includes(issue.key));
+  }
+
+  async function search(jql) {
+    const found = new Map();
+    const add = (issues, extra) => {
+      for (const issue of issues) found.set(issue.key, { ...found.get(issue.key), ...issue, ...extra });
+    };
+    add(await api.searchIssues(jql.open));
+    // Both need something a site may not have: code reports, or development data.
+    const extras = [[jql.code, {}], [jql.shipped, { shipped: true }]];
+    for (const [query, extra] of extras) {
+      if (!query) continue;
+      try {
+        add(await api.searchIssues(query), extra);
+      } catch (error) {
+        log(`Skipped a candidate search: ${error.message}`);
+      }
+    }
+    return [...found.values()];
   }
 
   /** Writes a change to the affected issues and clears what it replaces. */
@@ -127,6 +148,7 @@ export function createService({ api, store, now = () => new Date().toISOString()
         const { level, score, evidence, status } = entry;
         changes.get(id).impacts.push({
           key: issue.key, id: issue.id, summary: issue.summary, issueStatus: issue.issueStatus, level, score, evidence, status,
+          context: issue.code,
         });
       }
     }
@@ -138,10 +160,19 @@ export function createService({ api, store, now = () => new Date().toISOString()
         if (!details) return null;
         impacts.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
         const { changeId, pageId: id, version, detectedAt } = entry;
-        return { id: changeId, pageId: id, version, detectedAt, ...details, impacts };
+        // Worked out on reading, so it follows the code as it moves on.
+        const decided = impacts.map(({ context, ...impact }) => ({ ...impact, ...judge(details, context) }));
+        return { id: changeId, pageId: id, version, detectedAt, ...details, impacts: decided };
       }),
     );
     return listed.filter(Boolean).sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
+  }
+
+  function judge(change, context) {
+    const link = codeLink(change, context);
+    if (!link) return { code: null, decision: decideAction(null) };
+    const { stage, environment } = context;
+    return { code: { ...link, stage, environment }, decision: decideAction(link, stage) };
   }
 
   /** Records a person's verdict, as that person. Confirming also comments. */
@@ -161,7 +192,7 @@ export function createService({ api, store, now = () => new Date().toISOString()
     await api.userWriteImpacts(issueKey, withStatus(verdict));
     if (verdict === 'confirmed') {
       try {
-        await api.addComment(issueKey, details);
+        await api.addComment(issueKey, { ...details, decision: judge(details, issue.code).decision });
       } catch (error) {
         await api.userWriteImpacts(issueKey, withStatus('open'));
         throw error;

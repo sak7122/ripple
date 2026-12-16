@@ -143,3 +143,102 @@ test('each affected issue carries its ID, which Teamwork Graph is asked by', asy
   const [seen] = await service.listForViewer();
   assert.deepEqual(seen.impacts.map((i) => [i.key, i.id]), [['PAY-1', '1001'], ['PAY-2', '1002']]);
 });
+
+/** The Online Boutique change, with issues that only the extra searches can find. */
+function carts({ failExtra = false } = {}) {
+  const texts = { 1: 'Store shopping carts in Redis', 2: 'Store shopping carts in PostgreSQL' };
+  const code = (name, files, stage, calls = []) => ({
+    stage,
+    environment: stage === 'live' ? 'Production' : '',
+    uses: ['redis'],
+    touches: [{ name, uses: calls.length ? [] : ['redis'], about: calls.length ? [] : ['cart'], calls, files, words: ['cart'] }],
+  });
+  const all = {
+    'OB-1': { summary: 'Expire abandoned shopping carts in Redis', status: 'new' },
+    'OB-2': { summary: 'Add failover', status: 'done', code: code('cartservice', ['terraform/memorystore.tf'], 'live') },
+    'OB-3': { summary: 'Speed up checkout', status: 'indeterminate', code: code('checkoutservice', ['src/checkoutservice/basket.go'], 'review', [{ name: 'cartservice', uses: ['redis'], about: ['cart'] }]) },
+    'OB-4': { summary: 'Move shopping carts off Redis snapshots', status: 'done' },
+  };
+  const found = (key) => ({
+    key,
+    fields: { summary: all[key].summary, status: { statusCategory: { key: all[key].status } } },
+    properties: all[key].code ? { 'ripple-code': all[key].code } : {},
+  });
+  const queries = [];
+  const properties = new Map();
+  const comments = [];
+  const issue = (key) => ({ id: key.slice(3), key, summary: all[key].summary, issueStatus: '', entries: structuredClone(properties.get(key) ?? []), code: all[key].code });
+  const write = async (key, entries) => properties.set(key, structuredClone(entries));
+  const page = (v = 2) => ({ title: 'Cart storage', version: v, url: 'https://x/wiki/pages/7', doc: doc(texts[v]) });
+  const api = {
+    getPage: async (id, version) => page(version),
+    userPage: async (id, version) => page(version),
+    searchIssues: async (jql) => {
+      queries.push(jql);
+      if (jql.includes('rippleUses')) {
+        if (failExtra) throw new Error('field not indexed');
+        return ['OB-2', 'OB-3'].map(found);
+      }
+      if (jql.includes('development[pullrequests]')) {
+        if (failExtra) throw new Error('no development field');
+        return ['OB-4'].map(found);
+      }
+      return ['OB-1'].map(found);
+    },
+    taggedIssues: async () => [],
+    readImpacts: async (key) => structuredClone(properties.get(key) ?? []),
+    writeImpacts: write,
+    userWriteImpacts: write,
+    userIssue: async (key) => issue(key),
+    userImpactedIssues: async () => [...properties.keys()].map(issue),
+    addComment: async (key, change) => comments.push({ key, change }),
+  };
+  const store = {
+    getSnapshot: async () => undefined,
+    saveSnapshot: async () => {},
+    getImpacted: async () => undefined,
+    saveImpacted: async () => {},
+    getSample: async () => undefined,
+  };
+  return { service: createService({ api, store, log: () => {} }), queries, comments };
+}
+
+test('looks at finished work that shipped code, and at work found only by its code', async () => {
+  const { service } = carts();
+  const [change] = await service.analyzePage('7');
+  assert.deepEqual(change.impacts.map((i) => i.key).sort(), ['OB-1', 'OB-2', 'OB-3', 'OB-4']);
+});
+
+test('asks Jira for tickets whose code uses the dropped technology', async () => {
+  const { service, queries } = carts();
+  await service.analyzePage('7');
+  assert.ok(queries.includes('rippleUses in ("redis")'));
+  assert.ok(queries.some((q) => q.startsWith('statusCategory = Done AND development[pullrequests].all > 0 AND (')));
+});
+
+test('a site without code context or development data still gets the word matches', async () => {
+  const { service } = carts({ failExtra: true });
+  const [change] = await service.analyzePage('7');
+  assert.deepEqual(change.impacts.map((i) => i.key), ['OB-1']);
+});
+
+test('each impact says what to do, from its code and how far it got', async () => {
+  const { service } = carts();
+  await service.analyzePage('7');
+  const [seen] = await service.listForViewer();
+  const byKey = Object.fromEntries(seen.impacts.map((i) => [i.key, i]));
+  assert.equal(byKey['OB-2'].decision.action, 'Plan a migration');
+  assert.deepEqual(byKey['OB-2'].code, {
+    kind: 'direct', tech: 'redis', path: ['cartservice', 'redis'], files: ['terraform/memorystore.tf'], stage: 'live', environment: 'Production',
+  });
+  assert.equal(byKey['OB-3'].decision.action, 'Re-test before merging');
+  assert.equal(byKey['OB-1'].decision.action, 'Read the ticket');
+  assert.equal(byKey['OB-1'].code, null);
+});
+
+test('the confirmation comment carries what to do', async () => {
+  const { service, comments } = carts();
+  const [{ changeId }] = await service.analyzePage('7');
+  await service.decide({ changeId, issueKey: 'OB-2', verdict: 'confirmed' });
+  assert.equal(comments[0].change.decision.action, 'Plan a migration');
+});

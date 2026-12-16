@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { diffDecisions, extractDecisions } from '../src/core/decisions.js';
-import { candidateJql, scoreIssue } from '../src/core/matcher.js';
+import { candidateQueries, scoreIssue } from '../src/core/matcher.js';
 
 const text = (value) => ({ type: 'text', text: value });
 const doc = (...decisions) => ({
@@ -68,8 +68,8 @@ test('flags work linked to the decision page, and only that page', () => {
 });
 
 test('builds a candidate query over open issues without injectable text', () => {
-  const jql = candidateJql({ before: 'Use "node.js" OR project = X', after: 'Use Go' });
+  const jql = candidateQueries({ before: 'Use "node.js" OR project = X', after: 'Use Go' }).open;
   assert.match(jql, /^statusCategory != Done AND \(/);
   for (const term of jql.match(/text ~ "[^"]*"/g)) assert.match(term, /^text ~ "[a-z0-9 ]+"$/);
-  assert.equal(candidateJql({ before: 'to the', after: '' }), null);
+  assert.equal(candidateQueries({ before: 'to the', after: '' }), null);
 });

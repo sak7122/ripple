@@ -4,6 +4,7 @@ import {
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { BlastRadius } from './BlastRadius.jsx';
+import { Flow, stageLabel } from './Flow.jsx';
 
 const REVIEW = { confirmed: 'success', dismissed: 'default', open: 'moved' };
 
@@ -15,7 +16,11 @@ function Impact({ change, impact, onDecide, busy, showIssue }) {
         {showIssue && <Text>{impact.summary}</Text>}
         <Lozenge appearance={impact.level === 'likely' ? 'removed' : 'inprogress'}>{impact.level}</Lozenge>
         <Lozenge appearance={REVIEW[impact.status]}>{impact.status === 'open' ? 'needs review' : impact.status}</Lozenge>
+        {impact.code && <Lozenge appearance={stageLabel(impact.code).appearance}>{stageLabel(impact.code).label}</Lozenge>}
       </Inline>
+      {impact.status !== 'dismissed' && (
+        <Text><Text weight="bold">{impact.decision.action}.</Text> {impact.decision.why}</Text>
+      )}
       {impact.evidence.map((line) => <Text key={line}>• {line}</Text>)}
       {impact.status !== 'dismissed' && <BlastRadius issueId={impact.id} pageId={change.pageId} />}
       {impact.status === 'open' && (
@@ -75,6 +80,7 @@ export function ImpactList({ showIssue, refresh = 0 }) {
             <Text>Before: {change.before}</Text>
             <Text>{change.after ? `Now: ${change.after}` : 'Now: decision removed'}</Text>
             <Link href={change.pageUrl} openNewTab>Open decision page</Link>
+            {showIssue && <Flow impacts={change.impacts} />}
             {change.impacts.map((impact) => (
               <Impact key={impact.key} change={change} impact={impact} onDecide={onDecide} busy={busy} showIssue={showIssue} />
             ))}

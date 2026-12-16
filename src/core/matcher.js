@@ -1,8 +1,10 @@
 import { adfText, adfUrls, excerpt, terms } from './text.js';
 import { changedTerms } from './decisions.js';
+import { codeLink } from './code.js';
 
 const LIKELY = 50;
 const POSSIBLE = 30;
+const CODE_SCORE = { direct: 70, downstream: 55 };
 
 /**
  * Scores one Jira issue against one changed decision. Returns null when there
@@ -10,6 +12,10 @@ const POSSIBLE = 30;
  */
 export function scoreIssue(change, issue, pageId) {
   const { removed, added, kept } = changedTerms(change);
+  const link = codeLink(change, issue.properties?.['ripple-code']);
+  // Finished work only matters if it left code behind.
+  if (issue.fields?.status?.statusCategory?.key === 'done' && !link && !issue.shipped) return null;
+
   const summary = issue.fields?.summary ?? '';
   const body = adfText(issue.fields?.description);
   const text = `${summary}. ${body}`;
@@ -26,10 +32,14 @@ export function scoreIssue(change, issue, pageId) {
   // in the same topic, or (for deletions and negations) strong topic overlap.
   const usesOld = oldHits.length > 0 && (topicHits.length > 0 || oldHits.length > 1);
   const sameTopic = removed.length === 0 || change.kind === 'removed' ? topicHits.length + oldHits.length >= 3 : false;
-  if (!linked && !usesOld && !sameTopic) return null;
+  if (!link && !linked && !usesOld && !sameTopic) return null;
 
   let score = 0;
   const evidence = [];
+  if (link) {
+    score += CODE_SCORE[link.kind];
+    evidence.push(`Code: ${link.path.join(' → ')} (${link.files.slice(0, 2).join(', ')})`);
+  }
   if (linked) {
     score += 50;
     evidence.push('Links to the decision page');
@@ -68,14 +78,26 @@ export function rankImpacts(change, issues, pageId, limit = 40) {
     .slice(0, limit);
 }
 
-/** Builds the JQL that narrows Jira down to candidate open issues. */
-export function candidateJql(change) {
-  const { removed, kept } = changedTerms(change);
-  const wanted = [...removed, ...kept]
+const searchable = (list) =>
+  list
     .map((t) => t.word.replace(/[^a-z0-9]+/g, ' ').trim())
     .filter(Boolean)
     .slice(0, 12);
+
+/**
+ * Builds the JQL that narrows Jira down to candidate issues. `open` is work not
+ * finished yet, found by its words. `shipped` is finished work with a pull request.
+ * `code` is work in any state whose reported code uses something the change drops.
+ */
+export function candidateQueries(change) {
+  const { removed, kept } = changedTerms(change);
+  const wanted = searchable([...removed, ...kept]);
   if (!wanted.length) return null;
   const clause = wanted.map((word) => `text ~ "${word}"`).join(' OR ');
-  return `statusCategory != Done AND (${clause}) ORDER BY updated DESC`;
+  const dropped = searchable(removed);
+  return {
+    open: `statusCategory != Done AND (${clause}) ORDER BY updated DESC`,
+    shipped: `statusCategory = Done AND development[pullrequests].all > 0 AND (${clause}) ORDER BY updated DESC`,
+    code: dropped.length ? `rippleUses in (${dropped.map((word) => `"${word}"`).join(', ')})` : null,
+  };
 }

@@ -2,6 +2,7 @@ import forge from '@forge/api';
 import Resolver from '@forge/resolver';
 import { atlassian } from './atlassian.js';
 import { blastForIssue, createBlastRadius } from './core/blast.js';
+import { createIngest } from './core/ingest.js';
 import { pullsFromJira } from './core/reach.js';
 import { createSample } from './sample.js';
 import { createService } from './service.js';
@@ -36,6 +37,9 @@ resolver.define('changeSample', (req) => {
 
 export const handler = resolver.getDefinitions();
 
+export const onCodeReport = (request) =>
+  createIngest({ token: process.env.RIPPLE_INGEST_TOKEN, api: atlassian })(request);
+
 export async function onPageUpdated(event) {
   if (event.content?.type !== 'page') return;
   const changes = await service.analyzePage(String(event.content.id));
@@ -58,7 +62,15 @@ const summarize = (changes) =>
     affectedIssues: c.impacts
       .filter((i) => i.status !== 'dismissed')
       .slice(0, 15)
-      .map(({ key, summary, level, status, evidence }) => ({ key, summary, level, review: status, evidence })),
+      .map(({ key, summary, level, status, evidence, code, decision }) => ({
+        key,
+        summary,
+        level,
+        review: status,
+        evidence,
+        whatToDo: `${decision.action}. ${decision.why}`,
+        ...(code && { code: { path: code.path.join(' → '), files: code.files, stage: code.environment || code.stage } }),
+      })),
   }));
 
 /** Teamwork Graph as the person asking. Rovo stops waiting at about 20 seconds. */

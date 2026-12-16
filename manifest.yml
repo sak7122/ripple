@@ -33,11 +33,52 @@ modules:
         - path: pageIds
           type: string
           searchAlias: ripplePage
+    # What the code for an issue uses, reported by the pipeline. Lets JQL find
+    # issues whose code depends on something a decision has dropped.
+    - key: ripple-code-context
+      entityType: issue
+      propertyKey: ripple-code
+      values:
+        - path: uses
+          type: string
+          searchAlias: rippleUses
+
+  # Code reports from CI. Static, so it can only answer with the responses below.
+  webtrigger:
+    - key: code-report-hook
+      function: code-report
+      urlFormat: v2
+      response:
+        type: static
+        outputs:
+          - key: ok
+            statusCode: 200
+            contentType: text/plain
+            body: Received
+          - key: bad
+            statusCode: 400
+            contentType: text/plain
+            body: Not a Ripple code report
+          - key: forbidden
+            statusCode: 403
+            contentType: text/plain
+            body: Forbidden
 
   jira:issuePanel:
     - key: ripple-panel
       title: Ripple
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: panel
+      render: native
+      resolver:
+        function: resolver
+
+  # Shown on every issue without anyone adding it. The panel above has more room.
+  jira:issueContext:
+    - key: ripple-context
+      title: Ripple
+      label: Ripple
+      description: Changed decisions that affect this issue
       resource: panel
       render: native
       resolver:
@@ -94,6 +135,8 @@ modules:
         Use the actions to get facts. Never invent issue keys, decisions or evidence.
         For each affected issue, judge from its evidence whether it really conflicts with the new decision,
         say why in one sentence, and say when you are unsure.
+        Each issue has whatToDo, and code when its code is linked to the change. Lead with whatToDo and
+        show the code path as given.
         When asked what else a change hits, what could break or who to tell, list the impacts with the issue key
         and answer from blastRadius. Start with blastRadius.reach: how far work following the old decision has got
         (no code, open pull request, merged, deployed or live in production) and its advice.
@@ -124,6 +167,8 @@ modules:
       handler: index.listImpactsAction
     - key: analyze-page
       handler: index.analyzePageAction
+    - key: code-report
+      handler: index.onCodeReport
 
 resources:
   - key: panel

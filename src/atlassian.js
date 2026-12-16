@@ -6,6 +6,7 @@ const MAX_LISTED = 100;
 // Must match the jira:entityProperty module in manifest.yml.
 const PROPERTY = 'ripple';
 const PAGE_FIELD = 'ripplePage';
+const CODE_PROPERTY = 'ripple-code';
 
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
@@ -56,6 +57,7 @@ const toIssue = (issue) => ({
   summary: issue.fields?.summary ?? '',
   issueStatus: issue.fields?.status?.name ?? '',
   entries: issue.properties?.[PROPERTY]?.entries ?? [],
+  code: issue.properties?.[CODE_PROPERTY],
 });
 
 async function writeProperty(client, issueKey, entries) {
@@ -86,7 +88,7 @@ export const atlassian = {
     return toPage(await json(response, 'Reading the page'), version);
   },
 
-  searchIssues: (jql) => search(api.asApp(), { jql, fields: FIELDS }, MAX_CANDIDATES),
+  searchIssues: (jql) => search(api.asApp(), { jql, fields: FIELDS, properties: [CODE_PROPERTY] }, MAX_CANDIDATES),
 
   async taggedIssues(pageId) {
     const issues = await search(api.asApp(), { jql: pageClause(pageId), fields: ['summary'] }, MAX_CANDIDATES);
@@ -102,12 +104,31 @@ export const atlassian = {
 
   writeImpacts: (issueKey, entries) => writeProperty(api.asApp(), issueKey, entries),
 
+  /** An issue's code context. `found` is false when there is no such issue. */
+  async readCode(issueKey) {
+    const response = await api
+      .asApp()
+      .requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary&properties=${CODE_PROPERTY}`);
+    if (response.status === 404) return { found: false };
+    const issue = await json(response, `Reading ${issueKey}`);
+    return { found: true, code: issue.properties?.[CODE_PROPERTY] };
+  },
+
+  async writeCode(issueKey, code) {
+    const response = await api.asApp().requestJira(route`/rest/api/3/issue/${issueKey}/properties/${CODE_PROPERTY}`, {
+      method: 'PUT',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(code),
+    });
+    if (!response.ok) throw new Error(`Saving code context to ${issueKey} failed with status ${response.status}`);
+  },
+
   userWriteImpacts: (issueKey, entries) => writeProperty(api.asUser(), issueKey, entries),
 
   async userIssue(issueKey) {
     const response = await api
       .asUser()
-      .requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary,status&properties=${PROPERTY}`);
+      .requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary,status&properties=${PROPERTY},${CODE_PROPERTY}`);
     if (response.status === 403 || response.status === 404) return null;
     return toIssue(await json(response, `Reading ${issueKey}`));
   },
@@ -138,7 +159,7 @@ export const atlassian = {
     const body = {
       jql: `${pageClause(pageId)} ORDER BY updated DESC`,
       fields: ['summary', 'status'],
-      properties: [PROPERTY],
+      properties: [PROPERTY, CODE_PROPERTY],
     };
     return (await search(api.asUser(), body, MAX_LISTED)).map(toIssue);
   },
@@ -228,6 +249,7 @@ export const atlassian = {
         paragraph(`Ripple: a decision this issue depends on changed on "${change.pageTitle}".`),
         paragraph(`Before: ${change.before}`),
         paragraph(now),
+        ...(change.decision ? [paragraph(`What to do: ${change.decision.action}. ${change.decision.why}`)] : []),
         {
           type: 'paragraph',
           content: [{ type: 'text', text: 'Open the decision page', marks: [{ type: 'link', attrs: { href: change.pageUrl } }] }],

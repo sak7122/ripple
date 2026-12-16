@@ -7,7 +7,8 @@ Ripple finds that work, shows why it matched, and lets a person confirm before a
 
 1. Write decisions with Confluence's built-in `/decision` item and publish.
 2. Edit a decision and publish again.
-3. Ripple compares versions, searches open Jira issues and records likely and possible impacts.
+3. Ripple compares versions, searches open Jira issues and finished ones that shipped code, and records likely
+   and possible impacts.
 4. Review them in the **Ripple** page in Confluence or the **Ripple** panel on a Jira issue.
    *Confirm* adds a comment as you. *Not affected* dismisses it.
 5. Press **Show blast radius** on an affected issue to see what else the change reaches, read live from
@@ -18,6 +19,42 @@ Ripple finds that work, shows why it matched, and lets a person confirm before a
 
 Pull requests and deployments come from whatever code host is connected to Jira, such as Bitbucket. Put the
 issue key in the branch name or pull request title and there is nothing to set up in Ripple.
+
+## Code context
+
+Words only find work that talks like the decision. A ticket called "Speed up checkout" never says Redis, but
+if its code calls the cart service and the carts are moving off Redis, it is affected. With one pipeline step
+Ripple knows that too:
+
+```
+git push -> pipeline step -> Ripple web trigger -> code context on the Jira issue
+                                                           |
+decision changes -> Ripple: wording + code path + how far the code got -> what to do
+```
+
+Each affected issue then says how it is connected and what to do about it:
+
+| The issue's code | Not merged | Merged | Deployed | In production |
+| --- | --- | --- | --- | --- |
+| Changes the component that uses what was dropped | Hold the merge | Plan a follow-up | Do not promote | Plan a migration |
+| Calls that component | Re-test before merging | Re-test after the change | Re-test before promoting | Add to the migration test plan |
+
+The Confluence Ripple page draws the same thing as a tree: what was dropped, the components that use it, the
+components that call those, and the tickets on each. Finished tickets are included when they left code behind.
+
+To set it up in a repository:
+
+1. Add a `ripple.json` that says what the components are. For each one: the `paths` it owns, what it `uses`
+   (`["redis"]`), what that is `about` (`["cart"]`) and which components it `calls`.
+2. Copy `pipeline/ripple-report.mjs` into the repository and run it in your pipeline, with full git history.
+   `node ripple-report.mjs --dry-run` prints what it would send.
+3. Give the app a token: `forge variables set --encrypt RIPPLE_INGEST_TOKEN <token>`, deploy, and get the URL
+   with `forge webtrigger create`. Until a token is set, the web trigger refuses every request.
+4. Add the URL and token to the pipeline as secured variables `RIPPLE_URL` and `RIPPLE_TOKEN`.
+
+The script reports file paths and the words on changed lines, for issue keys it finds in the branch name or
+commit messages. Ripple keeps a summary on the issue as the `ripple-code` property, indexed for JQL as `rippleUses`.
+The web trigger is static, so the app stays eligible for Runs on Atlassian.
 
 To see it work without writing your own decision, open the **Ripple** page in Confluence and press
 **Try with sample data**. It makes a decision page and four Jira issues as you, then **Change the decision**
@@ -98,12 +135,23 @@ Verified in development (17 December 2026, versions 5.0.0 to 5.2.0), against a B
 - The Ripple Rovo agent gives the same answer, with a link to the pull request
 - Sample data, detection, *Confirm and comment* and *Not affected* still work
 
-Not yet verified: deployments and goals with real data (deployments are covered by unit tests), `rovo:mcp` after
+Verified in development (17 December 2026, version 5.3.0), on a project of 30 issues built around Google's
+[Online Boutique](https://github.com/GoogleCloudPlatform/microservices-demo):
+
+- Changing "Store shopping carts in Redis" to "Store shopping carts in PostgreSQL" flagged, within a minute:
+  two issues changing the cart service or its infrastructure, one changing checkout code that calls it, one
+  finished failover ticket, one finished frontend ticket, and one runbook ticket matched on wording
+- It left alone the other 24, including one that caches product images in Redis
+- The code context was produced by `ripple-report.mjs` from real branches, and written to the issues through
+  the Jira API. JQL found the issues by `rippleUses`
+
+Not yet verified: reports arriving through the web trigger from a running pipeline, the flow view and per-issue
+decisions rendered in the browser, deployments and goals with real data (deployments are covered by unit tests), `rovo:mcp` after
 the Teamwork Graph scopes were added, and behaviour for a second user with restricted access.
 
 ## Production
 
-1. `npm test` (61 tests) and `forge lint -e production`.
+1. `npm test` (97 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same
@@ -124,7 +172,10 @@ the Teamwork Graph scopes were added, and behaviour for a second user with restr
 - The graph often rate limits calls from an app's backend, which is what the Rovo agent and MCP use. Those calls
   retry. Linked work and pull requests fall back to the Jira API (which cannot tell a merged pull request from a
   declined one, so it says "closed"), and the other sources can come back as "could not be checked".
-- Matching is English-only and word-based, so it can miss rephrased work.
+- Matching is English-only and word-based, so it can miss rephrased work that has no code context.
+- Code context is as good as `ripple.json`. A caller counts as affected when its changed lines, or the name of
+  the function they are in, mention what the called component is about.
+- Anyone who can view an issue can read its `ripple-code` property, including file paths from the repository.
 - A search considers at most 300 candidate issues per changed decision.
 - The overview lists at most 100 affected issues, and each issue keeps its latest 10 impacts.
 - Giving a verdict needs permission to edit the issue.
