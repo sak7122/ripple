@@ -63,13 +63,19 @@ const summarize = (changes) =>
 /** Teamwork Graph as the person asking. Rovo stops waiting at about 20 seconds. */
 function graphFor(cloudId) {
   return createBlastRadius({
-    budgetMs: 10000,
+    budgetMs: 14000,
+    // The Preview graph API often rate limits backend calls. Jira has the links too.
+    fallback: { linked: ({ issueId }) => atlassian.userLinkedIssues(issueId) },
     query: async (text, variables) => {
       const operation = /query (\w+)/.exec(text)[1];
       const response = await forge.asUser().requestTeamworkGraph(text, variables, operation, undefined, {
         'X-Query-Context': `ari:cloud:platform::site/${cloudId}`,
       });
-      return response.json();
+      const body = await response.json();
+      // Codes only: the graph's answers contain customer data.
+      const codes = (body.errors ?? []).map((e) => e.extensions?.code ?? e.extensions?.classification ?? 'unknown');
+      console.log(`Teamwork Graph ${operation}: HTTP ${response.status}${codes.length ? ` ${codes.join(', ')}` : ' ok'}`);
+      return body;
     },
   });
 }

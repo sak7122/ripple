@@ -5,8 +5,9 @@
  * asking, so results are already filtered to what that person can see.
  */
 
-const ATTEMPTS = 4;
-const FIRST_WAIT_MS = 600;
+// The pause before each round of retries. Rate-limited calls are refused within
+// about 100ms, so several rounds fit inside the time budget.
+const WAITS_MS = [400, 700, 1000, 1500, 2000, 2500, 3000];
 
 const httpsOnly = (url) => (typeof url === 'string' && url.startsWith('https://') ? url : null);
 
@@ -23,6 +24,18 @@ const SOURCES = [
     read: (nodes) => nodes
       .filter((n) => n.key)
       .map((n) => ({ key: n.key, summary: n.summary ?? '', status: n.status?.name ?? '', url: httpsOnly(n.webUrl) })),
+  },
+  {
+    key: 'people',
+    label: 'people',
+    field: 'confluencePageContributors',
+    operation: 'ripple_decisionPeople',
+    select: '... on AtlassianUser { accountId name }',
+    on: 'page',
+    read: (nodes) => {
+      const named = new Map(nodes.filter((n) => n.name).map((n) => [n.accountId, { name: n.name }]));
+      return [...named.values()];
+    },
   },
   {
     key: 'pulls',
@@ -43,18 +56,6 @@ const SOURCES = [
     select: '... on AtlassianGoal { key name }',
     on: 'issue',
     read: (nodes) => nodes.filter((n) => n.name).map((n) => ({ key: n.key ?? '', name: n.name })),
-  },
-  {
-    key: 'people',
-    label: 'people',
-    field: 'confluencePageContributors',
-    operation: 'ripple_decisionPeople',
-    select: '... on AtlassianUser { accountId name }',
-    on: 'page',
-    read: (nodes) => {
-      const named = new Map(nodes.filter((n) => n.name).map((n) => [n.accountId, { name: n.name }]));
-      return [...named.values()];
-    },
   },
 ];
 
@@ -80,39 +81,61 @@ export function createBlastRadius({
   now = Date.now,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   budgetMs = 15000,
+  // Other ways to read a source, by key, for when the graph will not answer.
+  fallback = {},
 }) {
-  /** The nodes one source returned, or null if it could not be read. */
-  async function fetchNodes(source, id, deadline) {
-    for (let attempt = 0; attempt < ATTEMPTS && now() < deadline; attempt++) {
-      if (attempt > 0) await sleep(FIRST_WAIT_MS * 2 ** (attempt - 1));
-      let response;
-      try {
-        response = await query(textOf(source), { id });
-      } catch (error) {
-        if (/RATE_LIMIT/.test(error?.message ?? '')) continue;
-        return null;
-      }
-      // The graph reports failures with HTTP 200, so errors decide.
-      const errors = response?.errors ?? [];
-      const connection = response?.data?.[source.field];
-      if (!errors.length && connection) return (connection.edges ?? []).map((edge) => edge.node ?? {});
-      if (!retryable(errors)) return null;
+  /** One try at one source: its nodes, or whether it is worth trying again. */
+  async function attempt(source, id) {
+    let response;
+    try {
+      response = await query(textOf(source), { id });
+    } catch (error) {
+      return { retry: /RATE_LIMIT/.test(error?.message ?? '') };
     }
-    return null;
+    // The graph reports failures with HTTP 200, so errors decide.
+    const errors = response?.errors ?? [];
+    const connection = response?.data?.[source.field];
+    if (!errors.length && connection) return { nodes: (connection.edges ?? []).map((edge) => edge.node ?? {}) };
+    return { retry: retryable(errors) };
   }
 
   return async function blastRadius(ids) {
     const targets = aris(ids);
     const deadline = now() + budgetMs;
     const result = { linked: [], pulls: [], goals: [], people: [], incomplete: [] };
-    // One at a time: the graph rate limits bursts of permission checks.
-    for (const source of SOURCES) {
-      const id = targets[source.on];
-      if (!id) continue;
-      const nodes = await fetchNodes(source, id, deadline);
-      if (nodes) result[source.key] = source.read(nodes);
-      else result.incomplete.push(source.label);
+    const wanted = SOURCES.filter((source) => targets[source.on]);
+    const read = new Set();
+    let pending = wanted;
+    // Every source is tried before any is retried, so one that stays rate limited
+    // cannot starve the rest. One at a time: the graph rate limits bursts.
+    for (let round = 0; pending.length && round <= WAITS_MS.length; round++) {
+      if (round > 0) {
+        if (now() + WAITS_MS[round - 1] >= deadline) break;
+        await sleep(WAITS_MS[round - 1]);
+      }
+      const again = [];
+      for (const source of pending) {
+        if (now() >= deadline) break;
+        const outcome = await attempt(source, targets[source.on]);
+        if (outcome.nodes) {
+          result[source.key] = source.read(outcome.nodes);
+          read.add(source);
+        } else if (outcome.retry) {
+          again.push(source);
+        }
+      }
+      pending = again;
     }
+    for (const source of wanted) {
+      if (read.has(source) || !fallback[source.key]) continue;
+      try {
+        result[source.key] = await fallback[source.key](ids);
+        read.add(source);
+      } catch {
+        // Stays in `incomplete`.
+      }
+    }
+    result.incomplete = wanted.filter((source) => !read.has(source)).map((source) => source.label);
     return result;
   };
 }

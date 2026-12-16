@@ -112,6 +112,21 @@ export const atlassian = {
     return toIssue(await json(response, `Reading ${issueKey}`));
   },
 
+  /** Issues linked to this one, in the shape the blast radius uses. */
+  async userLinkedIssues(issueId) {
+    const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueId}?fields=issuelinks`);
+    const issue = await json(response, 'Reading linked issues');
+    return (issue.fields?.issuelinks ?? [])
+      .map((link) => link.outwardIssue ?? link.inwardIssue)
+      .filter(Boolean)
+      .map((other) => ({
+        key: other.key,
+        summary: other.fields?.summary ?? '',
+        status: other.fields?.status?.name ?? '',
+        url: null,
+      }));
+  },
+
   async userImpactedIssues(pageId) {
     const body = {
       jql: `${pageClause(pageId)} ORDER BY updated DESC`,

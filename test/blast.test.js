@@ -96,7 +96,7 @@ test('stops asking once the time budget is used up', async () => {
   const { radius, calls } = setup({}, { callMs: 3000, budgetMs: 5000 });
   const result = await radius(ask);
   assert.equal(calls.length, 2);
-  assert.deepEqual(result.incomplete, ['goals', 'people']);
+  assert.deepEqual(result.incomplete, ['pull requests', 'goals']);
 });
 
 test('skips people when the decision page is unknown', async () => {
@@ -149,4 +149,35 @@ test('a thrown rate limit is retried too, since the UI bridge may reject instead
   const result = await radius(ask);
   assert.equal(result.linked[0].key, 'PAY-12');
   assert.equal(calls.filter((c) => c.field === 'jiraWorkItemHierarchy').length, 2);
+});
+
+test('a source that stays rate limited does not use up the time the others need', async () => {
+  const { radius } = setup({ jiraWorkItemLinkedExternalPullRequests: Array(30).fill(rateLimited) }, { budgetMs: 4000 });
+  const result = await radius(ask);
+  assert.deepEqual(result.incomplete, ['pull requests']);
+  assert.equal(result.goals.length, 1);
+  assert.equal(result.people.length, 1);
+});
+
+test('a source the graph will not return can come from a fallback read', async () => {
+  const links = [{ key: 'PAY-12', summary: 'Partner launch', status: 'To Do', url: null }];
+  const asked = [];
+  const radius = createBlastRadius({
+    query: async () => rateLimited,
+    sleep: async () => {},
+    fallback: { linked: async (ids) => { asked.push(ids.issueId); return links; } },
+  });
+  const result = await radius(ask);
+  assert.deepEqual(result.linked, links);
+  assert.deepEqual(asked, ['10001']);
+  assert.deepEqual(result.incomplete, ['people', 'pull requests', 'goals']);
+});
+
+test('a fallback that also fails leaves the source reported as incomplete', async () => {
+  const radius = createBlastRadius({
+    query: async () => rateLimited,
+    sleep: async () => {},
+    fallback: { linked: async () => { throw new Error('Jira down'); } },
+  });
+  assert.ok((await radius(ask)).incomplete.includes('linked work'));
 });

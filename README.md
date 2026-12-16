@@ -79,15 +79,19 @@ Verified in development (16 December 2026, versions 3.0.0 and 3.1.0):
   other open issues that match the same wording
 - *Confirm and comment* from the Jira panel on a sample issue
 
-Teamwork Graph was checked in development on 16 December 2026: the curated queries return a linked issue
-and a page's contributors, both through the UI bridge and from a resolver (which needed retries).
+Verified in development (16 December 2026, versions 4.5.0 to 4.8.0):
 
-Not yet verified on a site: the finished blast radius UI and its Rovo answer, pull requests and goals with
-real data, and behaviour for a second user with restricted access.
+- The sample data button makes four issues, links the fourth as blocked by the first, and flags only the first two
+- *Show blast radius* on the Confluence page and in the Jira panel shows the blocked issue and the decision page's author
+- The Ripple Rovo agent answers what else a change hits and who to tell
+- *Confirm and comment* and *Not affected* still work
+
+Not yet verified: pull requests and goals with real data, `rovo:mcp` after the Teamwork Graph scopes were added,
+and behaviour for a second user with restricted access.
 
 ## Production
 
-1. `npm test` (40 tests) and `forge lint -e production`.
+1. `npm test` (43 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same
@@ -105,6 +109,8 @@ real data, and behaviour for a second user with restricted access.
   you pick. It adds four issues and one page, which you delete yourself afterwards.
 - Teamwork Graph is a Preview API. The blast radius names any source it could not read instead of showing it
   as empty. It lists up to 25 items per source, and linked work does not say which way the link points.
+- The graph often rate limits calls from an app's backend, which is what the Rovo agent and MCP use. Those calls
+  retry, linked work falls back to the Jira API, and the other sources can come back as "could not be checked".
 - Matching is English-only and word-based, so it can miss rephrased work.
 - A search considers at most 300 candidate issues per changed decision.
 - The overview lists at most 100 affected issues, and each issue keeps its latest 10 impacts.
