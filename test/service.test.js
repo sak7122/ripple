@@ -242,3 +242,137 @@ test('the confirmation comment carries what to do', async () => {
   await service.decide({ changeId, issueKey: 'OB-2', verdict: 'confirmed' });
   assert.equal(comments[0].change.decision.action, 'Plan a migration');
 });
+
+/** A decision page that can really be edited, for the demo reset. */
+function take({ demoPages = ['7'], failEdit = false } = {}) {
+  const texts = { 1: 'Store shopping carts in Redis', 2: 'Store shopping carts in PostgreSQL' };
+  const state = { current: 2, deleted: [] };
+  const properties = new Map([['OTHER-1', [{ pageId: '8', decisionId: 'd9' }]]]);
+  const snapshots = new Map();
+  const impacted = new Map();
+  const page = (v = state.current) => ({ title: 'Cart storage', version: v, url: 'https://x/wiki/pages/7', doc: doc(texts[v]) });
+  const issue = (key) => ({ id: '1', key, summary: 'Expire abandoned shopping carts in Redis', issueStatus: '', entries: structuredClone(properties.get(key) ?? []) });
+  const write = async (key, entries) => properties.set(key, structuredClone(entries));
+  const api = {
+    getPage: async (id, version) => page(version),
+    userPage: async (id, version) => page(version),
+    updateUserPage: async (id, { version, doc: next }) => {
+      if (failEdit) throw new Error('edit refused');
+      assert.equal(version, state.current + 1);
+      texts[version] = next.content[0].content[0].content[0].text;
+      state.current = version;
+    },
+    searchIssues: async (jql) => (jql.includes('rippleUses') || jql.includes('development') ? [] : [{ key: 'OB-1', fields: { summary: 'Expire abandoned shopping carts in Redis' } }]),
+    taggedIssues: async () => [],
+    readImpacts: async (key) => structuredClone(properties.get(key) ?? []),
+    writeImpacts: write,
+    userWriteImpacts: write,
+    userIssue: async (key) => issue(key),
+    userImpactedIssues: async (id) => [...properties].filter(([, e]) => e.some((x) => x.pageId === id)).map(([key]) => issue(key)),
+    addComment: async () => '5001',
+    userDeleteComment: async (key, id) => state.deleted.push([key, id]),
+  };
+  const store = {
+    getSnapshot: async (id) => snapshots.get(id),
+    saveSnapshot: async (id, s) => snapshots.set(id, s),
+    getImpacted: async (p, d) => impacted.get(`${p}:${d}`),
+    saveImpacted: async (p, d, keys) => impacted.set(`${p}:${d}`, keys),
+    getSample: async () => undefined,
+  };
+  const edit = (text) => {
+    state.current += 1;
+    texts[state.current] = text;
+  };
+  return { service: createService({ api, store, demoPages }), state, texts, properties, snapshots, edit };
+}
+
+test('only demo pages offer a reset', async () => {
+  for (const [demoPages, expected] of [[['7'], true], [[], false]]) {
+    const { service } = take({ demoPages });
+    await service.analyzePage('7');
+    const [seen] = await service.listForViewer({ pageId: '7' });
+    assert.equal(seen.resettable, expected);
+  }
+});
+
+test('a reset puts the old wording back and clears what Ripple flagged', async () => {
+  const { service, state, texts, properties } = take();
+  const [{ changeId }] = await service.analyzePage('7');
+  await service.reset({ changeId, pageId: '7' });
+  assert.equal(texts[state.current], 'Store shopping carts in Redis');
+  assert.deepEqual(await service.listForViewer({ pageId: '7' }), []);
+  assert.equal(properties.get('OTHER-1').length, 1);
+});
+
+test('the reset itself is not reported as a decision change', async () => {
+  const { service } = take();
+  const [{ changeId }] = await service.analyzePage('7');
+  await service.reset({ changeId, pageId: '7' });
+  assert.deepEqual(await service.analyzePage('7'), []);
+});
+
+test('the same edit is detected again on the next take, with no old verdict', async () => {
+  const { service, edit } = take();
+  const [{ changeId }] = await service.analyzePage('7');
+  await service.decide({ changeId, issueKey: 'OB-1', verdict: 'dismissed' });
+  await service.reset({ changeId, pageId: '7' });
+  edit('Store shopping carts in PostgreSQL');
+  assert.equal((await service.analyzePage('7')).length, 1);
+  const [seen] = await service.listForViewer({ pageId: '7' });
+  assert.deepEqual(seen.impacts.map((i) => [i.key, i.status]), [['OB-1', 'open']]);
+});
+
+test('a reset removes the comment Ripple posted during the take', async () => {
+  const { service, state } = take();
+  const [{ changeId }] = await service.analyzePage('7');
+  await service.decide({ changeId, issueKey: 'OB-1', verdict: 'confirmed' });
+  await service.reset({ changeId, pageId: '7' });
+  assert.deepEqual(state.deleted, [['OB-1', '5001']]);
+});
+
+test('refuses to reset a page that is not a demo page', async () => {
+  const { service, state } = take({ demoPages: [] });
+  const [{ changeId }] = await service.analyzePage('7');
+  await assert.rejects(service.reset({ changeId, pageId: '7' }), /demo/);
+  assert.equal(state.current, 2);
+});
+
+test('a refused page edit leaves the take as it was', async () => {
+  const { service, snapshots } = take({ failEdit: true });
+  const [{ changeId }] = await service.analyzePage('7');
+  await assert.rejects(service.reset({ changeId, pageId: '7' }), /edit refused/);
+  assert.equal(snapshots.get('7').version, 2);
+  assert.equal((await service.listForViewer({ pageId: '7' })).length, 1);
+});
+
+test('a decision page that is in the trash is no longer listed', async () => {
+  const { api, service } = trashable();
+  await service.analyzePage('99');
+  assert.equal((await service.listForViewer()).length, 1);
+  api.status = 'trashed';
+  assert.deepEqual(await service.listForViewer(), []);
+});
+
+function trashable() {
+  const api = { status: 'current' };
+  const texts = { 1: 'Use REST for the payments API', 2: 'Use gRPC for the payments API' };
+  const properties = new Map();
+  const page = (v = 2) => ({ title: 'Payments design', status: api.status, version: v, url: 'https://x', doc: doc(texts[v]) });
+  Object.assign(api, {
+    getPage: async (id, version) => page(version),
+    userPage: async (id, version) => page(version),
+    searchIssues: async () => [{ key: 'PAY-1', fields: { summary: 'REST payments API work' } }],
+    taggedIssues: async () => [],
+    readImpacts: async (key) => structuredClone(properties.get(key) ?? []),
+    writeImpacts: async (key, entries) => properties.set(key, structuredClone(entries)),
+    userImpactedIssues: async () => [...properties].map(([key, entries]) => ({ id: '1', key, summary: '', issueStatus: '', entries: structuredClone(entries) })),
+  });
+  const store = {
+    getSnapshot: async () => undefined,
+    saveSnapshot: async () => {},
+    getImpacted: async () => undefined,
+    saveImpacted: async () => {},
+    getSample: async () => undefined,
+  };
+  return { api, service: createService({ api, store }) };
+}

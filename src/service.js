@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { diffDecisions, extractDecisions } from './core/decisions.js';
+import { diffDecisions, extractDecisions, withDecisionFrom } from './core/decisions.js';
 import { codeLink } from './core/code.js';
 import { candidateQueries, rankImpacts } from './core/matcher.js';
 import { decide as decideAction } from './core/verdict.js';
@@ -17,7 +17,7 @@ const fingerprint = (text) => createHash('sha256').update(text).digest('hex').sl
  * issues themselves, where both can read them. Only references are stored there:
  * decision text is read from Confluence as the person looking at it.
  */
-export function createService({ api, store, now = () => new Date().toISOString(), log = console.warn }) {
+export function createService({ api, store, demoPages = [], now = () => new Date().toISOString(), log = console.warn }) {
   /** Compares a page with the last version Ripple saw and records the impact. */
   async function analyzePage(pageId) {
     const page = await api.getPage(pageId);
@@ -123,7 +123,8 @@ export function createService({ api, store, now = () => new Date().toISOString()
     };
     return async ({ pageId, decisionId, baseVersion, version }) => {
       const current = await read(pageId);
-      if (!current) return null;
+      // Confluence still returns a page by ID after it has been moved to the trash.
+      if (!current || current.status === 'trashed') return null;
       const [old, next] = await Promise.all([read(pageId, baseVersion), read(pageId, version)]);
       if (!old || !next) return null;
       const find = (page) => extractDecisions(page.doc).find((d) => d.id === decisionId)?.text;
@@ -162,7 +163,7 @@ export function createService({ api, store, now = () => new Date().toISOString()
         const { changeId, pageId: id, version, detectedAt } = entry;
         // Worked out on reading, so it follows the code as it moves on.
         const decided = impacts.map(({ context, ...impact }) => ({ ...impact, ...judge(details, context) }));
-        return { id: changeId, pageId: id, version, detectedAt, ...details, impacts: decided };
+        return { id: changeId, pageId: id, version, detectedAt, resettable: demoPages.includes(id), ...details, impacts: decided };
       }),
     );
     return listed.filter(Boolean).sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
@@ -187,19 +188,68 @@ export function createService({ api, store, now = () => new Date().toISOString()
     if (!details) throw new Error('You do not have access to this');
     if (entry.status !== 'open') return entry;
 
-    const withStatus = (status) => issue.entries.map((e) => (e === entry ? { ...e, status } : e));
+    const withStatus = (status, extra) => issue.entries.map((e) => (e === entry ? { ...e, ...extra, status } : e));
     // Saved before commenting, so a refused save can never lead to repeat comments.
     await api.userWriteImpacts(issueKey, withStatus(verdict));
     if (verdict === 'confirmed') {
+      let commentId;
       try {
-        await api.addComment(issueKey, { ...details, decision: judge(details, issue.code).decision });
+        commentId = await api.addComment(issueKey, { ...details, decision: judge(details, issue.code).decision });
       } catch (error) {
         await api.userWriteImpacts(issueKey, withStatus('open'));
         throw error;
+      }
+      // Remembered so a demo reset can take the comment away again.
+      if (commentId && demoPages.includes(entry.pageId)) {
+        await api.userWriteImpacts(issueKey, withStatus(verdict, { commentId }));
       }
     }
     return { ...entry, status: verdict };
   }
 
-  return { analyzePage, listForViewer, decide };
+  /**
+   * For recording a demo more than once: puts a changed decision back to its old
+   * wording, and removes what Ripple wrote about the change. Demo pages only.
+   */
+  async function reset({ changeId, pageId }) {
+    if (!demoPages.includes(pageId)) throw new Error('Only a demo page can be reset');
+    const issues = await api.userImpactedIssues(pageId);
+    const entry = issues.flatMap((i) => i.entries).find((e) => e.changeId === changeId && e.pageId === pageId);
+    if (!entry) throw new Error('There is nothing to reset. Reload the page.');
+    const { decisionId } = entry;
+    const [current, old] = await Promise.all([api.userPage(pageId), api.userPage(pageId, entry.baseVersion)]);
+    if (!current || !old) throw new Error('You do not have access to this');
+    const doc = withDecisionFrom(current.doc, old.doc, decisionId);
+    if (!doc) throw new Error('The decision is no longer on the page. Restore it from the page history.');
+
+    // Saved before the edit, so the page trigger does not report the reset as a change.
+    const snapshot = await store.getSnapshot(pageId);
+    const version = current.version + 1;
+    await store.saveSnapshot(pageId, { version, decisions: extractDecisions(doc) });
+    try {
+      await api.updateUserPage(pageId, { title: current.title, version, doc, message: 'Ripple: reset the demo decision' });
+    } catch (error) {
+      if (snapshot) await store.saveSnapshot(pageId, snapshot);
+      throw error;
+    }
+
+    const keys = new Set([
+      ...issues.map((i) => i.key),
+      ...((await store.getImpacted(pageId, decisionId)) ?? []),
+      ...(await api.taggedIssues(pageId)),
+    ]);
+    for (const key of keys) {
+      const entries = await api.readImpacts(key);
+      const same = (e) => e.pageId === pageId && e.decisionId === decisionId;
+      const mine = entries.filter(same);
+      if (!mine.length) continue;
+      for (const { commentId } of mine) {
+        if (commentId) await api.userDeleteComment(key, commentId);
+      }
+      await api.writeImpacts(key, entries.filter((e) => !same(e)));
+    }
+    await store.saveImpacted(pageId, decisionId, []);
+  }
+
+  return { analyzePage, listForViewer, decide, reset };
 }

@@ -158,12 +158,16 @@ by Bitbucket Pipelines:
 - The same script inside Bitbucket Pipelines, with the URL and token as secured repository variables: pipelines on three
   open pull requests each reported their issue, and Jira holds the changed files and the *not merged* stage for all three
 
+- *Reset demo*, shown only on the pages listed in the `RIPPLE_DEMO_PAGES` environment variable (comma-separated page IDs,
+  leave unset in production): it put the changed decision back without being detected as a change, cleared the flags on
+  all six issues and deleted the comment posted during the take, and the same edit was detected again afterwards
+
 Not yet verified: goals with real data, `rovo:mcp` after
 the Teamwork Graph scopes were added, and behaviour for a second user with restricted access.
 
 ## Production
 
-1. `npm test` (104 tests) and `forge lint -e production`.
+1. `npm test` (112 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same

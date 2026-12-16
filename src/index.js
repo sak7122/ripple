@@ -8,7 +8,9 @@ import { createSample } from './sample.js';
 import { createService } from './service.js';
 import { store } from './store.js';
 
-const service = createService({ api: atlassian, store });
+// Pages that show a "Reset demo" button. Unset, as in production, means none.
+const demoPages = (process.env.RIPPLE_DEMO_PAGES ?? '').split(',').map((id) => id.trim()).filter(Boolean);
+const service = createService({ api: atlassian, store, demoPages });
 const sample = createSample({ api: atlassian, store, service });
 const resolver = new Resolver();
 
@@ -17,6 +19,10 @@ const contextIssue = (req) => req.context.extension?.issue?.key;
 
 resolver.define('listChanges', (req) => service.listForViewer({ issueKey: contextIssue(req) }));
 resolver.define('decide', (req) => service.decide(req.payload));
+resolver.define('resetDemo', (req) => {
+  if (req.context.moduleKey !== 'ripple-overview') throw new Error('A demo can only be reset from the Ripple page');
+  return service.reset(req.payload);
+});
 
 // The sample data button lives only on the Confluence Ripple page.
 const onOverview = (req) => {

@@ -37,6 +37,31 @@ function Impact({ change, impact, onDecide, busy, showIssue }) {
   );
 }
 
+function Reset({ change, onReset, busy }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking) {
+    return (
+      <Box>
+        <Button appearance="subtle" isDisabled={busy} onClick={() => setAsking(true)}>Reset demo</Button>
+      </Box>
+    );
+  }
+  return (
+    <SectionMessage appearance="warning">
+      <Stack space="space.100">
+        <Text>
+          This edits the page back to "{change.before}", clears the flags for this change and deletes the comments
+          Ripple posted about it.
+        </Text>
+        <Inline space="space.100">
+          <Button appearance="warning" isLoading={busy} onClick={() => onReset(change)}>Reset</Button>
+          <Button appearance="subtle" isDisabled={busy} onClick={() => setAsking(false)}>Cancel</Button>
+        </Inline>
+      </Stack>
+    </SectionMessage>
+  );
+}
+
 export function ImpactList({ showIssue, refresh = 0 }) {
   const [changes, setChanges] = useState(null);
   const [error, setError] = useState(null);
@@ -47,11 +72,11 @@ export function ImpactList({ showIssue, refresh = 0 }) {
 
   useEffect(() => { load().catch(fail); }, [load, refresh]);
 
-  const onDecide = async (changeId, issueKey, verdict) => {
+  const act = async (name, payload) => {
     setBusy(true);
     setError(null);
     try {
-      await invoke('decide', { changeId, issueKey, verdict });
+      await invoke(name, payload);
       await load();
     } catch (e) {
       fail(e);
@@ -59,6 +84,8 @@ export function ImpactList({ showIssue, refresh = 0 }) {
       setBusy(false);
     }
   };
+  const onDecide = (changeId, issueKey, verdict) => act('decide', { changeId, issueKey, verdict });
+  const onReset = (change) => act('resetDemo', { changeId: change.id, pageId: change.pageId });
 
   if (!changes && !error) return <Spinner label="Loading" />;
 
@@ -84,6 +111,7 @@ export function ImpactList({ showIssue, refresh = 0 }) {
             {change.impacts.map((impact) => (
               <Impact key={impact.key} change={change} impact={impact} onDecide={onDecide} busy={busy} showIssue={showIssue} />
             ))}
+            {showIssue && change.resettable && <Reset change={change} onReset={onReset} busy={busy} />}
           </Stack>
         </Box>
       ))}

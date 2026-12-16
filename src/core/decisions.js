@@ -16,6 +16,30 @@ export function extractDecisions(doc) {
   return found;
 }
 
+/** The page with one decision worded as it is in another version of the page. */
+export function withDecisionFrom(doc, source, id) {
+  const find = (node) => {
+    if (node.type === 'decisionItem') return node.attrs?.localId === id ? node : null;
+    for (const child of node.content ?? []) {
+      const found = find(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  const old = find(source);
+  let replaced = false;
+  const visit = (node) => {
+    if (node.type === 'decisionItem' && node.attrs?.localId === id) {
+      replaced = true;
+      return { ...node, content: old.content };
+    }
+    return node.content ? { ...node, content: node.content.map(visit) } : node;
+  };
+  if (!old) return null;
+  const next = visit(doc);
+  return replaced ? next : null;
+}
+
 /**
  * Compares two decision lists. Added decisions are ignored: no existing work
  * can be following something that did not exist.

@@ -46,6 +46,7 @@ const pageRoute = (pageId, version) =>
 
 const toPage = (page, version) => ({
   title: page.title,
+  status: page.status,
   version: version ?? page.version.number,
   url: `${page._links?.base ?? ''}${page._links?.webui ?? ''}`,
   doc: JSON.parse(page.body?.atlas_doc_format?.value || '{}'),
@@ -207,7 +208,7 @@ export const atlassian = {
         version: { number: version, message },
       }),
     });
-    await json(response, 'Editing the sample page');
+    await json(response, 'Editing the page');
   },
 
   async userIssueType(projectKey) {
@@ -261,6 +262,14 @@ export const atlassian = {
       headers: JSON_HEADERS,
       body: JSON.stringify({ body }),
     });
-    await json(response, 'Adding the comment');
+    return (await json(response, 'Adding the comment')).id;
+  },
+
+  async userDeleteComment(issueKey, commentId) {
+    const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/comment/${commentId}`, {
+      method: 'DELETE',
+    });
+    // Already deleted by hand is fine.
+    if (!response.ok && response.status !== 404) throw new Error(`Removing a comment from ${issueKey} failed with status ${response.status}`);
   },
 };
