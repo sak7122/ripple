@@ -10,10 +10,14 @@ Ripple finds that work, shows why it matched, and lets a person confirm before a
 3. Ripple compares versions, searches open Jira issues and records likely and possible impacts.
 4. Review them in the **Ripple** page in Confluence or the **Ripple** panel on a Jira issue.
    *Confirm* adds a comment as you. *Not affected* dismisses it.
+5. Press **Show blast radius** on an affected issue to see what else the change reaches, read live from
+   Atlassian Teamwork Graph: linked work items, linked pull requests, linked goals, and the people who worked
+   on the decision page. Ask the Rovo agent "what else does this hit?" about an issue for the same answer.
 
 To see it work without writing your own decision, open the **Ripple** page in Confluence and press
-**Try with sample data**. It makes a decision page and three Jira issues as you, then **Change the decision**
-edits the page so Ripple flags the two issues that follow the old wording and leaves the third alone.
+**Try with sample data**. It makes a decision page and four Jira issues as you, then **Change the decision**
+edits the page so Ripple flags the two issues that follow the old wording and leaves the unrelated one alone.
+The fourth is blocked by the first flagged issue, so it appears in that issue's blast radius.
 
 The Ripple Rovo agent and two actions (also exposed through `rovo:mcp`) answer questions about the same data.
 
@@ -39,7 +43,9 @@ forge install -p Confluence      # connects Confluence to the same installation
 
 The manifest's `compatibility` block makes this one installation shared by Jira and Confluence, so an
 admin installs Ripple once from its install link and connects Confluence. Rovo then lists one Ripple
-agent instead of two. Forge cannot remove the block after a production deploy.
+agent instead of two. The required app can only be changed while the app has no installations.
+
+Ripple requests read-only Teamwork Graph scopes, so installing it takes an organisation admin.
 
 Moving an existing development install to this: run `forge install list`, uninstall the Confluence
 installation (`forge uninstall`), then deploy and run the two install commands above. If the Jira
@@ -73,11 +79,15 @@ Verified in development (16 December 2026, versions 3.0.0 and 3.1.0):
   other open issues that match the same wording
 - *Confirm and comment* from the Jira panel on a sample issue
 
-Not yet verified on a site: behaviour for a second user with restricted access.
+Teamwork Graph was checked in development on 16 December 2026: the curated queries return a linked issue
+and a page's contributors, both through the UI bridge and from a resolver (which needed retries).
+
+Not yet verified on a site: the finished blast radius UI and its Rovo answer, pull requests and goals with
+real data, and behaviour for a second user with restricted access.
 
 ## Production
 
-1. `npm test` (24 tests) and `forge lint -e production`.
+1. `npm test` (40 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same
@@ -92,7 +102,9 @@ Not yet verified on a site: behaviour for a second user with restricted access.
 
 - Only native decision items are tracked.
 - The sample data button needs permission to create pages in the space and issues in the project
-  you pick. It adds three issues and one page, which you delete yourself afterwards.
+  you pick. It adds four issues and one page, which you delete yourself afterwards.
+- Teamwork Graph is a Preview API. The blast radius names any source it could not read instead of showing it
+  as empty. It lists up to 25 items per source, and linked work does not say which way the link points.
 - Matching is English-only and word-based, so it can miss rephrased work.
 - A search considers at most 300 candidate issues per changed decision.
 - The overview lists at most 100 affected issues, and each issue keeps its latest 10 impacts.

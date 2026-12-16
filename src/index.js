@@ -1,5 +1,7 @@
+import forge from '@forge/api';
 import Resolver from '@forge/resolver';
 import { atlassian } from './atlassian.js';
+import { blastForIssue, createBlastRadius } from './core/blast.js';
 import { createSample } from './sample.js';
 import { createService } from './service.js';
 import { store } from './store.js';
@@ -58,10 +60,36 @@ const summarize = (changes) =>
       .map(({ key, summary, level, status, evidence }) => ({ key, summary, level, review: status, evidence })),
   }));
 
-export async function listImpactsAction(payload) {
+/** Teamwork Graph as the person asking. Rovo stops waiting at about 20 seconds. */
+function graphFor(cloudId) {
+  return createBlastRadius({
+    budgetMs: 10000,
+    query: async (text, variables) => {
+      const operation = /query (\w+)/.exec(text)[1];
+      const response = await forge.asUser().requestTeamworkGraph(text, variables, operation, undefined, {
+        'X-Query-Context': `ari:cloud:platform::site/${cloudId}`,
+      });
+      return response.json();
+    },
+  });
+}
+
+export async function listImpactsAction(payload, context) {
   const issueKey = payload.issueKey?.trim().toUpperCase() || undefined;
   const pageId = payload.pageId?.trim() || undefined;
-  return { changes: summarize(await service.listForViewer({ issueKey, pageId })) };
+  const changes = await service.listForViewer({ issueKey, pageId });
+  const result = { changes: summarize(changes) };
+  if (!issueKey) return result;
+
+  const cloudId = payload.context?.cloudId ?? context?.installContext?.split('/').pop();
+  try {
+    const blastRadius = await blastForIssue(graphFor(cloudId), { changes, issueKey, cloudId });
+    if (blastRadius) result.blastRadius = blastRadius;
+  } catch (error) {
+    // The impacts are still worth returning without it.
+    console.warn(`Blast radius for ${issueKey} unavailable: ${error.message}`);
+  }
+  return result;
 }
 
 export async function analyzePageAction(payload) {

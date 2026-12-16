@@ -6,7 +6,7 @@ import { createService } from '../src/service.js';
 
 /** Fake Confluence and Jira that keep what the sample button creates. */
 function setup() {
-  const state = { indexed: true, pages: new Map(), issues: new Map(), properties: new Map(), edits: 0, searches: [] };
+  const state = { indexed: true, pages: new Map(), issues: new Map(), properties: new Map(), edits: 0, searches: [], links: [], failLink: false };
   const page = (id, version) => {
     const versions = state.pages.get(id);
     if (!versions) return null;
@@ -33,6 +33,10 @@ function setup() {
       const key = `${project}-${state.issues.size + 1}`;
       state.issues.set(key, { summary, description, status: { name: 'To Do' } });
       return key;
+    },
+    userBlockIssue: async (blocker, blocked) => {
+      if (state.failLink) throw new Error('no Blocks link type');
+      state.links.push(`${blocker} blocks ${blocked}`);
     },
     getPage: async (id, version) => page(id, version),
     userPage: async (id, version) => page(id, version),
@@ -66,7 +70,7 @@ function addBystander(state, key, protocol = 'REST') {
 test('the sample flags the two issues that follow the old decision, and not the unrelated one', async () => {
   const { sample, state, page } = setup();
   const loaded = await sample.load({ spaceId: '7', projectKey: 'PAY' });
-  assert.deepEqual(loaded.issueKeys, ['PAY-1', 'PAY-2', 'PAY-3']);
+  assert.deepEqual(loaded.issueKeys, ['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4']);
   assert.equal(extractDecisions(page(loaded.pageId).doc)[0].text, SAMPLE.before);
 
   const outcome = await sample.change({ pageId: loaded.pageId });
@@ -138,4 +142,18 @@ test('refuses a space or project it cannot use', async () => {
   await assert.rejects(sample.load({ spaceId: 'abc', projectKey: 'PAY' }), /Pick a Confluence space/);
   await assert.rejects(sample.load({ spaceId: '7', projectKey: 'pay" OR 1' }), /Pick a Jira project/);
   assert.equal(state.pages.size, 0);
+});
+
+test('the sample makes later work wait on a flagged issue, so there is a blast radius to see', async () => {
+  const { sample, state } = setup();
+  await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  assert.deepEqual(state.links, ['PAY-1 blocks PAY-4']);
+});
+
+test('the sample still loads on a site with no Blocks link type', async () => {
+  const { sample, state } = setup();
+  state.failLink = true;
+  const { pageId, issueKeys } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  assert.equal(issueKeys.length, 4);
+  assert.equal((await sample.change({ pageId })).ready, true);
 });

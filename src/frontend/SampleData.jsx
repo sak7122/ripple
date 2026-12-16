@@ -6,7 +6,7 @@ import { invoke } from '@forge/bridge';
 
 /**
  * Lets someone see Ripple work without writing their own decision first:
- * make a decision page and three issues, then change the decision.
+ * make a decision page and four issues, then change the decision.
  */
 export function SampleData({ onChanged }) {
   const [step, setStep] = useState('closed');
@@ -79,7 +79,7 @@ export function SampleData({ onChanged }) {
         {step === 'pick' && targets && (
           <Stack space="space.100">
             <Text>
-              Ripple will make a decision page in the space you pick and three issues in the project you pick,
+              Ripple will make a decision page in the space you pick and four issues in the project you pick,
               as you. You can delete them afterwards.
             </Text>
             <Label labelFor="ripple-sample-space">Confluence space</Label>
@@ -99,7 +99,7 @@ export function SampleData({ onChanged }) {
           <Stack space="space.100">
             <Text>The decision page says: {sample.decision}</Text>
             <Link href={sample.pageUrl} openNewTab>{sample.title}</Link>
-            <Text>Made issues {sample.issueKeys.join(', ')}. Two follow the decision and one is unrelated.</Text>
+            <Text>Made issues {sample.issueKeys.join(', ')}. Two follow the decision, one is unrelated, and one is waiting on the first.</Text>
             <Text>Now change the decision, as a team would after a design review.</Text>
             <Inline space="space.100">
               <Button appearance="primary" isDisabled={busy} onClick={change}>Change the decision</Button>

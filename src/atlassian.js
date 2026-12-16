@@ -51,6 +51,7 @@ const toPage = (page, version) => ({
 });
 
 const toIssue = (issue) => ({
+  id: issue.id,
   key: issue.key,
   summary: issue.fields?.summary ?? '',
   issueStatus: issue.fields?.status?.name ?? '',
@@ -184,6 +185,15 @@ export const atlassian = {
       }),
     });
     return (await json(response, `Creating an issue in ${projectKey}`)).key;
+  },
+
+  async userBlockIssue(blocker, blocked) {
+    const response = await api.asUser().requestJira(route`/rest/api/3/issueLink`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ type: { name: 'Blocks' }, inwardIssue: { key: blocker }, outwardIssue: { key: blocked } }),
+    });
+    if (!response.ok) throw new Error(`Linking ${blocker} to ${blocked} failed with status ${response.status}`);
   },
 
   async addComment(issueKey, change) {

@@ -12,7 +12,7 @@ function setup() {
   const versions = { 1: 'Use REST for the payments API', 2: 'Use gRPC for the payments API' };
   const state = { current: 2, comments: [], hidden: new Set(), pageHidden: false, failSearch: false, failComment: false };
   const properties = new Map();
-  const issue = (key) => ({ key, summary: 'REST payments API work', issueStatus: 'To Do', entries: structuredClone(properties.get(key) ?? []) });
+  const issue = (key) => ({ id: `100${key.slice(-1)}`, key, summary: 'REST payments API work', issueStatus: 'To Do', entries: structuredClone(properties.get(key) ?? []) });
   const page = (version) => {
     const v = version ?? state.current;
     return { title: 'Payments design', version: v, url: 'https://x/wiki/pages/99', doc: doc(versions[v]) };
@@ -135,4 +135,11 @@ test('a newer change replaces the older one', async () => {
     service.decide({ changeId: first.changeId, issueKey: 'PAY-1', verdict: 'confirmed' }),
     /changed again/,
   );
+});
+
+test('each affected issue carries its ID, which Teamwork Graph is asked by', async () => {
+  const { service } = setup();
+  await service.analyzePage('99');
+  const [seen] = await service.listForViewer();
+  assert.deepEqual(seen.impacts.map((i) => [i.key, i.id]), [['PAY-1', '1001'], ['PAY-2', '1002']]);
 });

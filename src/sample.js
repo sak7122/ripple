@@ -9,8 +9,9 @@ export const SAMPLE = {
   title: 'Payments API design',
   before: 'Use REST for the payments API',
   after: 'Use gRPC for the payments API',
-  // The first two follow the old decision. The last one is unrelated and
-  // should be left alone, which is part of what the sample shows.
+  // The first two follow the old decision. The third is unrelated and should
+  // be left alone. The last does not mention the decision either, but waits
+  // for the first, so it shows up in that issue's blast radius.
   issues: [
     {
       summary: 'Build REST endpoints for the payments API',
@@ -24,6 +25,11 @@ export const SAMPLE = {
     {
       summary: 'Plan the team offsite agenda',
       text: 'Draft the agenda and book a room for the offsite.',
+    },
+    {
+      summary: 'Announce refunds to launch partners',
+      text: 'Email the launch partners once refunds are ready.',
+      blockedBy: 0,
     },
   ],
 };
@@ -66,7 +72,7 @@ function withDecision(doc, decisionId, decision) {
 }
 
 /**
- * The sample data button: a decision page and three issues, made as the
+ * The sample data button: a decision page and four issues, made as the
  * person who pressed it, then one edit of the decision. Only pages it made
  * itself can be edited this way.
  */
@@ -93,6 +99,15 @@ export function createSample({ api, store, service, now = () => new Date().toISO
       issueKeys.push(await api.createUserIssue(projectKey, issueTypeId, issue.summary, issueDoc(issue, page.url)));
     }
     await store.saveSample(page.id, { title, decisionId, issueKeys, projectKey, createdAt: now() });
+    for (const [index, issue] of SAMPLE.issues.entries()) {
+      if (issue.blockedBy === undefined) continue;
+      try {
+        await api.userBlockIssue(issueKeys[issue.blockedBy], issueKeys[index]);
+      } catch (error) {
+        // A site can rename or remove the link type. The rest of the sample still works.
+        console.warn(error.message);
+      }
+    }
     return { pageId: page.id, pageUrl: page.url, title, issueKeys, decision: SAMPLE.before };
   }
 

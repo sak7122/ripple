@@ -126,7 +126,7 @@ export function createService({ api, store, now = () => new Date().toISOString()
         if (!changes.has(id)) changes.set(id, { entry, impacts: [] });
         const { level, score, evidence, status } = entry;
         changes.get(id).impacts.push({
-          key: issue.key, summary: issue.summary, issueStatus: issue.issueStatus, level, score, evidence, status,
+          key: issue.key, id: issue.id, summary: issue.summary, issueStatus: issue.issueStatus, level, score, evidence, status,
         });
       }
     }

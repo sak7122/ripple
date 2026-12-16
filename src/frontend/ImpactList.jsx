@@ -3,6 +3,7 @@ import {
   Box, Button, Heading, Inline, Link, Lozenge, SectionMessage, Spinner, Stack, Text,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { BlastRadius } from './BlastRadius.jsx';
 
 const REVIEW = { confirmed: 'success', dismissed: 'default', open: 'moved' };
 
@@ -16,6 +17,7 @@ function Impact({ change, impact, onDecide, busy, showIssue }) {
         <Lozenge appearance={REVIEW[impact.status]}>{impact.status === 'open' ? 'needs review' : impact.status}</Lozenge>
       </Inline>
       {impact.evidence.map((line) => <Text key={line}>• {line}</Text>)}
+      {impact.status !== 'dismissed' && <BlastRadius issueId={impact.id} pageId={change.pageId} />}
       {impact.status === 'open' && (
         <Inline space="space.100">
           <Button appearance="primary" isDisabled={busy} onClick={() => onDecide(change.id, impact.key, 'confirmed')}>
