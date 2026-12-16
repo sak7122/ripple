@@ -11,12 +11,16 @@ Ripple finds that work, shows why it matched, and lets a person confirm before a
 4. Review them in the **Ripple** page in Confluence or the **Ripple** panel on a Jira issue.
    *Confirm* adds a comment as you. *Not affected* dismisses it.
 
+To see it work without writing your own decision, open the **Ripple** page in Confluence and press
+**Try with sample data**. It makes a decision page and three Jira issues as you, then **Change the decision**
+edits the page so Ripple flags the two issues that follow the old wording and leaves the third alone.
+
 The Ripple Rovo agent and two actions (also exposed through `rovo:mcp`) answer questions about the same data.
 
 Matching is rule-based (dropped wording, shared topic, links to the page), so it uses no paid LLM calls.
 
-Forge storage is separate for Jira and Confluence, so each impact is saved on its Jira issue as the
-`ripple` issue property, indexed for JQL as `ripplePage`. The property holds page and version references,
+Each impact is saved on its Jira issue as the `ripple` issue property, indexed for JQL as `ripplePage`,
+so Jira and Confluence read the same data however Forge splits app storage between them. The property holds page and version references,
 evidence taken from the issue, and the review verdict. Decision text is not copied into Jira: it is read
 from Confluence as the person viewing, so page and issue permissions both apply.
 
@@ -27,12 +31,22 @@ Needs Node.js (24.22.1 or later on the 24 line), Forge CLI 16 and a site with Ji
 ```
 npm install
 npm test
-forge register ripple     # once, writes your app ID into manifest.yml
+forge register ripple            # once, writes your app ID into manifest.yml
 forge deploy
-forge install --demo-site
+forge install -p Jira            # Jira is the required product
+forge install -p Confluence      # connects Confluence to the same installation
 ```
 
-The app uses both products, so install it for Jira and for Confluence on the same site.
+The manifest's `compatibility` block makes this one installation shared by Jira and Confluence, so an
+admin installs Ripple once from its install link and connects Confluence. Rovo then lists one Ripple
+agent instead of two. Forge cannot remove the block after a production deploy.
+
+Moving an existing development install to this: run `forge install list`, uninstall the Confluence
+installation (`forge uninstall`), then deploy and run the two install commands above. If the Jira
+installation refuses the upgrade, uninstall it too and install again.
+
+MCP clients see Ripple's tools only after a site admin turns them on: admin.atlassian.com > Apps >
+Sites > your site > Connected apps > Ripple > Details > Tools > *Expose tools to MCP-compatible apps*.
 
 ## Status
 
@@ -49,13 +63,17 @@ Verified on a Cloud demo site (versions 2.2.0 to 2.4.0, 5 December 2026):
 - A custom agent built in Rovo Studio using both Ripple tools. Studio lists them under the app
   rather than as a separate MCP server, so this does not by itself prove the `rovo:mcp` route.
 
-Not yet verified: connecting an external MCP client (a site admin has to enable it first), and
-behaviour for a second user with restricted access.
+Verified in development (16 December 2026): an external MCP client (Claude) listed the change and its
+confirmed impact through `rovo:mcp`.
+
+Not yet verified on a site: the single installation (`compatibility` block) and the sample data button,
+both added on 16 December 2026, and behaviour for a second user with restricted access.
 
 ## Known limits
 
 - Only native decision items are tracked.
-- With the app installed in both products, Rovo lists two agents named Ripple.
+- The sample data button needs permission to create pages in the space and issues in the project
+  you pick. It adds three issues and one page, which you delete yourself afterwards.
 - Matching is English-only and word-based, so it can miss rephrased work.
 - A search considers at most 300 candidate issues per changed decision.
 - The overview lists at most 100 affected issues, and each issue keeps its latest 10 impacts.

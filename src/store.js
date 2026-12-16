@@ -9,4 +9,7 @@ export const store = {
   saveSnapshot: (pageId, snapshot) => kvs.set(`page:${pageId}`, snapshot),
   getImpacted: (pageId, decisionId) => kvs.get(decisionKey(pageId, decisionId)),
   saveImpacted: (pageId, decisionId, keys) => kvs.set(decisionKey(pageId, decisionId), keys),
+  // Pages made by the sample data button, so it never edits anything else.
+  getSample: (pageId) => kvs.get(`sample:${pageId}`),
+  saveSample: (pageId, sample) => kvs.set(`sample:${pageId}`, sample),
 };

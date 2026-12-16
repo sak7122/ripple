@@ -1,0 +1,136 @@
+import { randomUUID } from 'node:crypto';
+
+const SPACE_ID = /^\d+$/;
+const PROJECT_KEY = /^[A-Z][A-Z0-9_]*$/;
+const PAGE_ID = /^\d+$/;
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
+
+export const SAMPLE = {
+  title: 'Payments API design',
+  before: 'Use REST for the payments API',
+  after: 'Use gRPC for the payments API',
+  // The first two follow the old decision. The last one is unrelated and
+  // should be left alone, which is part of what the sample shows.
+  issues: [
+    {
+      summary: 'Build REST endpoints for the payments API',
+      text: 'Add REST endpoints for refunds and captures in the payments API, as agreed on the design page.',
+      linked: true,
+    },
+    {
+      summary: 'Write REST client examples for the payments API docs',
+      text: 'Show a REST call for each payments API endpoint in the developer docs.',
+    },
+    {
+      summary: 'Plan the team offsite agenda',
+      text: 'Draft the agenda and book a room for the offsite.',
+    },
+  ],
+};
+
+const paragraph = (content) => ({ type: 'paragraph', content });
+const text = (value, marks) => ({ type: 'text', text: value, ...(marks && { marks }) });
+
+function pageDoc(decisionId, decision) {
+  return {
+    type: 'doc',
+    version: 1,
+    content: [
+      paragraph([text('Sample data from Ripple. The decision below is what the Jira issues were planned against.')]),
+      {
+        type: 'decisionList',
+        attrs: { localId: randomUUID() },
+        content: [{ type: 'decisionItem', attrs: { localId: decisionId, state: 'DECIDED' }, content: [text(decision)] }],
+      },
+    ],
+  };
+}
+
+function issueDoc(issue, pageUrl) {
+  const content = [paragraph([text(issue.text)])];
+  if (issue.linked && pageUrl) {
+    content.push(paragraph([text('Design page', [{ type: 'link', attrs: { href: pageUrl } }])]));
+  }
+  return { type: 'doc', version: 1, content };
+}
+
+/** Swaps the wording of one decision, keeping its ID so Ripple sees a change. */
+function withDecision(doc, decisionId, decision) {
+  const visit = (node) => {
+    if (node.type === 'decisionItem' && node.attrs?.localId === decisionId) {
+      return { ...node, content: [text(decision)] };
+    }
+    return node.content ? { ...node, content: node.content.map(visit) } : node;
+  };
+  return visit(doc);
+}
+
+/**
+ * The sample data button: a decision page and three issues, made as the
+ * person who pressed it, then one edit of the decision. Only pages it made
+ * itself can be edited this way.
+ */
+export function createSample({ api, store, service, now = () => new Date().toISOString() }) {
+  async function targets() {
+    const [spaces, projects] = await Promise.all([api.userSpaces(), api.userProjects()]);
+    return { spaces, projects };
+  }
+
+  async function load({ spaceId, projectKey } = {}) {
+    if (!SPACE_ID.test(spaceId ?? '')) throw new Error('Pick a Confluence space');
+    if (!PROJECT_KEY.test(projectKey ?? '')) throw new Error('Pick a Jira project');
+
+    const decisionId = randomUUID();
+    // Confluence titles are unique within a space, so each run gets its own.
+    const title = `${SAMPLE.title} (Ripple sample ${now().slice(0, 16).replace('T', ' ')})`;
+    const page = await api.createUserPage(spaceId, title, pageDoc(decisionId, SAMPLE.before));
+    // Remembered before anything else, so this page can be cleaned up or retried.
+    await store.saveSample(page.id, { title, decisionId, issueKeys: [], projectKey, createdAt: now() });
+
+    const issueTypeId = await api.userIssueType(projectKey);
+    const issueKeys = [];
+    for (const issue of SAMPLE.issues) {
+      issueKeys.push(await api.createUserIssue(projectKey, issueTypeId, issue.summary, issueDoc(issue, page.url)));
+    }
+    await store.saveSample(page.id, { title, decisionId, issueKeys, projectKey, createdAt: now() });
+    return { pageId: page.id, pageUrl: page.url, title, issueKeys, decision: SAMPLE.before };
+  }
+
+  async function change({ pageId } = {}) {
+    if (!PAGE_ID.test(pageId ?? '')) throw new Error('Unknown sample page');
+    const sample = await store.getSample(pageId);
+    if (!sample) throw new Error('Ripple only edits pages its sample button made');
+    if (sample.changedAt) throw new Error('This sample decision has already changed. Load the sample again to start over.');
+    const page = await api.userPage(pageId);
+    if (!page) throw new Error('You do not have access to the sample page');
+
+    // New issues take a moment to reach Jira search. Editing before then
+    // would record the change with nothing found, so wait for them first.
+    const keys = sample.issueKeys.filter((key) => ISSUE_KEY.test(key));
+    if (keys.length) {
+      const found = await api.searchIssues(`issuekey in (${keys.join(', ')}) AND text ~ "payments"`);
+      if (found.length < 2) return { ready: false };
+    }
+
+    const doc = withDecision(page.doc, sample.decisionId, SAMPLE.after);
+    await api.updateUserPage(pageId, {
+      title: page.title,
+      version: page.version + 1,
+      doc,
+      message: 'Ripple sample: changed the decision',
+    });
+    await store.saveSample(pageId, { ...sample, changedAt: now() });
+    // The page trigger does this too. Running it here shows the result at once,
+    // and whichever run is second finds nothing new to record.
+    await service.analyzePage(pageId);
+    // Read from the issues themselves, so it does not matter which run recorded it.
+    const found = [];
+    for (const key of keys) {
+      const entries = await api.readImpacts(key);
+      if (entries.some((e) => e.pageId === pageId)) found.push(key);
+    }
+    return { ready: true, decision: SAMPLE.after, found };
+  }
+
+  return { targets, load, change };
+}

@@ -120,6 +120,72 @@ export const atlassian = {
     return (await search(api.asUser(), body, MAX_LISTED)).map(toIssue);
   },
 
+  // The sample data button. Everything here runs as the person who pressed it.
+
+  async userSpaces() {
+    const response = await api.asUser().requestConfluence(route`/wiki/api/v2/spaces?status=current&sort=name&limit=50`);
+    const data = await json(response, 'Listing spaces');
+    return (data.results ?? []).map((s) => ({ id: String(s.id), key: s.key, name: s.name }));
+  },
+
+  async userProjects() {
+    const response = await api
+      .asUser()
+      .requestJira(route`/rest/api/3/project/search?action=create&orderBy=name&maxResults=50`);
+    const data = await json(response, 'Listing projects');
+    return (data.values ?? []).map((p) => ({ key: p.key, name: p.name }));
+  },
+
+  async createUserPage(spaceId, title, doc) {
+    const response = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        spaceId,
+        status: 'current',
+        title,
+        body: { representation: 'atlas_doc_format', value: JSON.stringify(doc) },
+      }),
+    });
+    const page = await json(response, 'Creating the sample page');
+    return { id: String(page.id), url: `${page._links?.base ?? ''}${page._links?.webui ?? ''}` };
+  },
+
+  async updateUserPage(pageId, { title, version, doc, message }) {
+    const response = await api.asUser().requestConfluence(route`/wiki/api/v2/pages/${pageId}`, {
+      method: 'PUT',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        id: pageId,
+        status: 'current',
+        title,
+        body: { representation: 'atlas_doc_format', value: JSON.stringify(doc) },
+        version: { number: version, message },
+      }),
+    });
+    await json(response, 'Editing the sample page');
+  },
+
+  async userIssueType(projectKey) {
+    const response = await api.asUser().requestJira(route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes`);
+    const data = await json(response, `Reading issue types in ${projectKey}`);
+    const types = (data.issueTypes ?? data.values ?? []).filter((t) => !t.subtask);
+    const type = types.find((t) => t.name === 'Task') ?? types[0];
+    if (!type) throw new Error(`${projectKey} has no issue type Ripple can use`);
+    return type.id;
+  },
+
+  async createUserIssue(projectKey, issueTypeId, summary, description) {
+    const response = await api.asUser().requestJira(route`/rest/api/3/issue`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        fields: { project: { key: projectKey }, issuetype: { id: issueTypeId }, summary, description },
+      }),
+    });
+    return (await json(response, `Creating an issue in ${projectKey}`)).key;
+  },
+
   async addComment(issueKey, change) {
     const paragraph = (text) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
     const now = change.after ? `Now: ${change.after}` : 'The decision was removed from the page.';

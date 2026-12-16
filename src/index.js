@@ -1,9 +1,11 @@
 import Resolver from '@forge/resolver';
 import { atlassian } from './atlassian.js';
+import { createSample } from './sample.js';
 import { createService } from './service.js';
 import { store } from './store.js';
 
 const service = createService({ api: atlassian, store });
+const sample = createSample({ api: atlassian, store, service });
 const resolver = new Resolver();
 
 // The issue key comes from Forge's context, never from the browser's payload.
@@ -11,6 +13,23 @@ const contextIssue = (req) => req.context.extension?.issue?.key;
 
 resolver.define('listChanges', (req) => service.listForViewer({ issueKey: contextIssue(req) }));
 resolver.define('decide', (req) => service.decide(req.payload));
+
+// The sample data button lives only on the Confluence Ripple page.
+const onOverview = (req) => {
+  if (req.context.moduleKey !== 'ripple-overview') throw new Error('Sample data is only available on the Ripple page');
+};
+resolver.define('sampleTargets', (req) => {
+  onOverview(req);
+  return sample.targets();
+});
+resolver.define('loadSample', (req) => {
+  onOverview(req);
+  return sample.load(req.payload);
+});
+resolver.define('changeSample', (req) => {
+  onOverview(req);
+  return sample.change(req.payload);
+});
 
 export const handler = resolver.getDefinitions();
 

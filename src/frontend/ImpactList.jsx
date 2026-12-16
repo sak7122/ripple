@@ -30,7 +30,7 @@ function Impact({ change, impact, onDecide, busy, showIssue }) {
   );
 }
 
-export function ImpactList({ showIssue }) {
+export function ImpactList({ showIssue, refresh = 0 }) {
   const [changes, setChanges] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -38,7 +38,7 @@ export function ImpactList({ showIssue }) {
   const load = useCallback(async () => setChanges(await invoke('listChanges')), []);
   const fail = (e) => setError(e.message || 'Something went wrong');
 
-  useEffect(() => { load().catch(fail); }, [load]);
+  useEffect(() => { load().catch(fail); }, [load, refresh]);
 
   const onDecide = async (changeId, issueKey, verdict) => {
     setBusy(true);

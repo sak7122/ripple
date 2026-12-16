@@ -11,7 +11,7 @@ const fingerprint = (text) => createHash('sha256').update(text).digest('hex').sl
  * Application logic. Atlassian APIs and storage are injected so that this file
  * can be tested without Forge.
  *
- * Forge storage is separate for Jira and Confluence, so impacts live on the Jira
+ * Forge storage may be separate for Jira and Confluence, so impacts live on the Jira
  * issues themselves, where both can read them. Only references are stored there:
  * decision text is read from Confluence as the person looking at it.
  */

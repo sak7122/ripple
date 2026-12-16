@@ -2,6 +2,13 @@ app:
   id: ari:cloud:ecosystem::app/bfcf9db9-b398-4064-8d8c-0bf46b434db4
   runtime:
     name: nodejs24.x
+  # One installation for both products: Jira first, then Confluence is
+  # connected to it. Forge cannot remove this block after a production deploy.
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
   # Required alongside rovo:mcp. Limits: tag 8, description 100, keywords 50 chars.
   rovo:
     tag: ripple
@@ -123,6 +130,9 @@ permissions:
   scopes:
     - storage:app
     - read:page:confluence
+    # Only for the sample data button, which creates and edits one page as the user.
+    - write:page:confluence
+    - read:space:confluence
     - read:confluence-content.summary
     - read:jira-work
     - write:jira-work
