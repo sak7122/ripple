@@ -44,6 +44,7 @@ function setup() {
       saveSnapshot: async (id, s) => snapshots.set(id, s),
       getImpacted: async (p, d) => impacted.get(`${p}:${d}`),
       saveImpacted: async (p, d, keys) => impacted.set(`${p}:${d}`, keys),
+      getSample: async () => undefined,
     };
     return { service: createService({ api, store }), snapshots };
   };

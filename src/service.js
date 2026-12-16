@@ -27,11 +27,11 @@ export function createService({ api, store, now = () => new Date().toISOString()
     let before = snapshot?.decisions;
     if (!before) before = baseVersion > 0 ? extractDecisions((await api.getPage(pageId, baseVersion)).doc) : [];
     const after = extractDecisions(page.doc);
+    const sample = await store.getSample(pageId);
     const recorded = [];
 
     for (const diff of diffDecisions(before, after)) {
-      const jql = candidateJql(diff);
-      const issues = jql ? await api.searchIssues(jql) : [];
+      const issues = await candidates(diff, sample);
       const change = {
         changeId: `${pageId}-${diff.id}-${page.version}`,
         pageId,
@@ -49,6 +49,20 @@ export function createService({ api, store, now = () => new Date().toISOString()
     // Saved last, so a failure above is retried on the next page update.
     await store.saveSnapshot(pageId, { version: page.version, decisions: after });
     return recorded;
+  }
+
+  /**
+   * Open issues that might be affected by a change. A sample page may only ever
+   * affect the issues the sample button made, never real work on the site. The
+   * project clause keeps those issues within the search limit on a busy site.
+   */
+  async function candidates(diff, sample) {
+    const jql = candidateJql(diff);
+    if (!jql) return [];
+    if (!sample) return api.searchIssues(jql);
+    if (!sample.issueKeys.length) return [];
+    const issues = await api.searchIssues(`project = "${sample.projectKey}" AND ${jql}`);
+    return issues.filter((issue) => sample.issueKeys.includes(issue.key));
   }
 
   /** Writes a change to the affected issues and clears what it replaces. */
