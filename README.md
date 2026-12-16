@@ -155,8 +155,10 @@ by Bitbucket Pipelines:
 
 - The code-report web trigger: a request without the right token gets 403, and `pipeline/ripple-report.mjs` run against
   a real production release wrote each of its two issues with only that issue's files
+- The same script inside Bitbucket Pipelines, with the URL and token as secured repository variables: pipelines on three
+  open pull requests each reported their issue, and Jira holds the changed files and the *not merged* stage for all three
 
-Not yet verified: the same script sending from inside Bitbucket Pipelines, goals with real data, `rovo:mcp` after
+Not yet verified: goals with real data, `rovo:mcp` after
 the Teamwork Graph scopes were added, and behaviour for a second user with restricted access.
 
 ## Production
