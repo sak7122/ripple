@@ -3,6 +3,7 @@ import {
   Button, Heading, Inline, Label, Link, SectionMessage, Select, Spinner, Stack, Text,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { missingTargets } from '../core/targets.js';
 
 /**
  * Lets someone see Ripple work without writing their own decision first:
@@ -79,8 +80,8 @@ export function SampleData({ onChanged }) {
         {step === 'pick' && targets && (
           <Stack space="space.100">
             <Text>
-              Ripple will make a decision page in the space you pick and four issues in the project you pick,
-              as you. You can delete them afterwards.
+              {missingTargets(targets)
+                ?? 'Ripple will make a decision page in the space you pick and four issues in the project you pick, as you. You can delete them afterwards.'}
             </Text>
             <Label labelFor="ripple-sample-space">Confluence space</Label>
             <Select inputId="ripple-sample-space" options={targets.spaces} value={space} onChange={setSpace} />
@@ -112,7 +113,7 @@ export function SampleData({ onChanged }) {
             <Text>The decision now says: {result.decision}</Text>
             <Text>
               {result.found.length
-                ? `Ripple flagged ${result.found.join(', ')}. Review them below, or open one in Jira to see the Ripple panel.`
+                ? `Ripple flagged ${result.found.join(', ')}. Review them below, or open one in Jira and look under Apps > Ripple.`
                 : 'Ripple is still recording the change. It will show below in a few seconds.'}
             </Text>
             <Inline space="space.100">
