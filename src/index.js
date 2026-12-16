@@ -2,6 +2,7 @@ import forge from '@forge/api';
 import Resolver from '@forge/resolver';
 import { atlassian } from './atlassian.js';
 import { blastForIssue, createBlastRadius } from './core/blast.js';
+import { pullsFromJira } from './core/reach.js';
 import { createSample } from './sample.js';
 import { createService } from './service.js';
 import { store } from './store.js';
@@ -64,8 +65,11 @@ const summarize = (changes) =>
 function graphFor(cloudId) {
   return createBlastRadius({
     budgetMs: 14000,
-    // The Preview graph API often rate limits backend calls. Jira has the links too.
-    fallback: { linked: ({ issueId }) => atlassian.userLinkedIssues(issueId) },
+    // The Preview graph API often rate limits backend calls. Jira can answer these two.
+    fallback: {
+      linked: ({ issueId }) => atlassian.userLinkedIssues(issueId),
+      pulls: ({ issueId }) => pullsFromJira((clause) => atlassian.userIssueMatches(issueId, clause)),
+    },
     query: async (text, variables) => {
       const operation = /query (\w+)/.exec(text)[1];
       const response = await forge.asUser().requestTeamworkGraph(text, variables, operation, undefined, {

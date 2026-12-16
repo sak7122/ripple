@@ -11,8 +11,13 @@ Ripple finds that work, shows why it matched, and lets a person confirm before a
 4. Review them in the **Ripple** page in Confluence or the **Ripple** panel on a Jira issue.
    *Confirm* adds a comment as you. *Not affected* dismisses it.
 5. Press **Show blast radius** on an affected issue to see what else the change reaches, read live from
-   Atlassian Teamwork Graph: linked work items, linked pull requests, linked goals, and the people who worked
-   on the decision page. Ask the Rovo agent "what else does this hit?" about an issue for the same answer.
+   Atlassian Teamwork Graph. It starts with **how far the old decision got**, because that decides what to do:
+   no code yet, in an open pull request, merged, deployed, or live in production. Below that are linked work
+   items, pull requests, deployments, linked goals, and the people who worked on the decision page. Ask the
+   Rovo agent "how far did this get?" about an issue for the same answer.
+
+Pull requests and deployments come from whatever code host is connected to Jira, such as Bitbucket. Put the
+issue key in the branch name or pull request title and there is nothing to set up in Ripple.
 
 To see it work without writing your own decision, open the **Ripple** page in Confluence and press
 **Try with sample data**. It makes a decision page and four Jira issues as you, then **Change the decision**
@@ -86,12 +91,19 @@ Verified in development (16 December 2026, versions 4.5.0 to 4.8.0):
 - The Ripple Rovo agent answers what else a change hits and who to tell
 - *Confirm and comment* and *Not affected* still work
 
-Not yet verified: pull requests and goals with real data, `rovo:mcp` after the Teamwork Graph scopes were added,
-and behaviour for a second user with restricted access.
+Verified in development (17 December 2026, versions 5.0.0 to 5.2.0), against a Bitbucket repository connected to Jira:
+
+- *How far it got* reads **No code linked yet** for a flagged issue with no pull request, **In an open pull request**
+  for one with an open pull request, and **Already merged** once its pull request is merged
+- The Ripple Rovo agent gives the same answer, with a link to the pull request
+- Sample data, detection, *Confirm and comment* and *Not affected* still work
+
+Not yet verified: deployments and goals with real data (deployments are covered by unit tests), `rovo:mcp` after
+the Teamwork Graph scopes were added, and behaviour for a second user with restricted access.
 
 ## Production
 
-1. `npm test` (43 tests) and `forge lint -e production`.
+1. `npm test` (61 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same
@@ -110,7 +122,8 @@ and behaviour for a second user with restricted access.
 - Teamwork Graph is a Preview API. The blast radius names any source it could not read instead of showing it
   as empty. It lists up to 25 items per source, and linked work does not say which way the link points.
 - The graph often rate limits calls from an app's backend, which is what the Rovo agent and MCP use. Those calls
-  retry, linked work falls back to the Jira API, and the other sources can come back as "could not be checked".
+  retry. Linked work and pull requests fall back to the Jira API (which cannot tell a merged pull request from a
+  declined one, so it says "closed"), and the other sources can come back as "could not be checked".
 - Matching is English-only and word-based, so it can miss rephrased work.
 - A search considers at most 300 candidate issues per changed decision.
 - The overview lists at most 100 affected issues, and each issue keeps its latest 10 impacts.

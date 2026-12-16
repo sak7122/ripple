@@ -15,6 +15,9 @@ const ANSWERS = {
   jiraWorkItemLinkedExternalPullRequests: connection('jiraWorkItemLinkedExternalPullRequests', {
     title: 'REST refund endpoint', url: 'https://github.com/x/y/pull/42', status: 'OPEN',
   }),
+  jiraWorkItemLinkedExternalDeployments: connection('jiraWorkItemLinkedExternalDeployments', {
+    displayName: '#7', state: 'SUCCESSFUL', url: 'https://bitbucket.org/x/y/deployments/7', environment: { displayName: 'Production', type: 'PRODUCTION' },
+  }),
   jiraWorkItemGoals: connection('jiraWorkItemGoals', { key: 'GOAL-3', name: 'Ship payments v2' }),
   confluencePageContributors: connection('confluencePageContributors', { accountId: 'a1', name: 'Priya' }),
 };
@@ -42,15 +45,18 @@ function setup(script = {}, options = {}) {
 
 const ask = { cloudId: 'c1', issueId: '10001', pageId: '99' };
 
-test('gathers linked work, pull requests, goals and the people behind the decision', async () => {
+test('gathers linked work, code, deployments, goals and the people behind the decision', async () => {
   const { radius } = setup();
-  assert.deepEqual(await radius(ask), {
+  const { reach, ...found } = await radius(ask);
+  assert.deepEqual(found, {
     linked: [{ key: 'PAY-12', summary: 'Partner launch', status: 'To Do', url: 'https://x/browse/PAY-12' }],
     pulls: [{ title: 'REST refund endpoint', status: 'open', url: 'https://github.com/x/y/pull/42' }],
+    deployments: [{ name: '#7', state: 'successful', environment: 'Production', production: true, url: 'https://bitbucket.org/x/y/deployments/7' }],
     goals: [{ key: 'GOAL-3', name: 'Ship payments v2' }],
     people: [{ name: 'Priya' }],
     incomplete: [],
   });
+  assert.equal(reach.stage, 'live');
 });
 
 test('asks about the issue and the page by their ARIs, with named operations', async () => {
@@ -96,7 +102,7 @@ test('stops asking once the time budget is used up', async () => {
   const { radius, calls } = setup({}, { callMs: 3000, budgetMs: 5000 });
   const result = await radius(ask);
   assert.equal(calls.length, 2);
-  assert.deepEqual(result.incomplete, ['pull requests', 'goals']);
+  assert.deepEqual(result.incomplete, ['deployments', 'people', 'goals']);
 });
 
 test('skips people when the decision page is unknown', async () => {
@@ -170,7 +176,7 @@ test('a source the graph will not return can come from a fallback read', async (
   const result = await radius(ask);
   assert.deepEqual(result.linked, links);
   assert.deepEqual(asked, ['10001']);
-  assert.deepEqual(result.incomplete, ['people', 'pull requests', 'goals']);
+  assert.deepEqual(result.incomplete, ['pull requests', 'deployments', 'people', 'goals']);
 });
 
 test('a fallback that also fails leaves the source reported as incomplete', async () => {
@@ -180,4 +186,13 @@ test('a fallback that also fails leaves the source reported as incomplete', asyn
     fallback: { linked: async () => { throw new Error('Jira down'); } },
   });
   assert.ok((await radius(ask)).incomplete.includes('linked work'));
+});
+
+test('links are encoded, because Bitbucket puts braces in them and Rovo then cannot render the link', async () => {
+  const { radius } = setup({
+    jiraWorkItemLinkedExternalPullRequests: [connection('jiraWorkItemLinkedExternalPullRequests', {
+      title: 'PR', status: 'OPEN', url: 'https://bitbucket.org/{6a48afe0}/{98fbdf21}/pull-requests/1',
+    })],
+  });
+  assert.equal((await radius(ask)).pulls[0].url, 'https://bitbucket.org/%7B6a48afe0%7D/%7B98fbdf21%7D/pull-requests/1');
 });

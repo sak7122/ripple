@@ -127,6 +127,13 @@ export const atlassian = {
       }));
   },
 
+  /** Whether the issue matches a JQL clause, as the person asking. */
+  async userIssueMatches(issueId, clause) {
+    if (!/^\d+$/.test(String(issueId))) throw new Error('issue ID must be numeric');
+    const found = await search(api.asUser(), { jql: `id = ${issueId} AND ${clause}`, fields: ['summary'] }, 1);
+    return found.length > 0;
+  },
+
   async userImpactedIssues(pageId) {
     const body = {
       jql: `${pageClause(pageId)} ORDER BY updated DESC`,

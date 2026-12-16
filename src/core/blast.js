@@ -1,3 +1,5 @@
+import { howFar } from './reach.js';
+
 /**
  * How far a changed decision reaches beyond the issue Ripple flagged, read from
  * Teamwork Graph. The caller supplies `query`, so the same code runs in the UI
@@ -9,7 +11,9 @@
 // about 100ms, so several rounds fit inside the time budget.
 const WAITS_MS = [400, 700, 1000, 1500, 2000, 2500, 3000];
 
-const httpsOnly = (url) => (typeof url === 'string' && url.startsWith('https://') ? url : null);
+// Parsed so that it comes back encoded: Bitbucket puts braces in its links.
+const httpsOnly = (url) =>
+  typeof url === 'string' && url.startsWith('https://') && URL.canParse(url) ? new URL(url).href : null;
 
 // One curated query per source, so one failing does not lose the others.
 // Order matters: when time runs short, the sources at the end are dropped.
@@ -26,6 +30,34 @@ const SOURCES = [
       .map((n) => ({ key: n.key, summary: n.summary ?? '', status: n.status?.name ?? '', url: httpsOnly(n.webUrl) })),
   },
   {
+    key: 'pulls',
+    label: 'pull requests',
+    field: 'jiraWorkItemLinkedExternalPullRequests',
+    operation: 'ripple_pullRequests',
+    select: '... on ExternalPullRequest { title url status }',
+    on: 'issue',
+    read: (nodes) => nodes
+      .filter((n) => n.title)
+      .map((n) => ({ title: n.title, status: (n.status ?? 'UNKNOWN').toLowerCase(), url: httpsOnly(n.url) })),
+  },
+  {
+    key: 'deployments',
+    label: 'deployments',
+    field: 'jiraWorkItemLinkedExternalDeployments',
+    operation: 'ripple_deployments',
+    select: '... on ExternalDeployment { displayName state url environment { displayName type } }',
+    on: 'issue',
+    read: (nodes) => nodes
+      .filter((n) => n.state)
+      .map((n) => ({
+        name: n.displayName ?? '',
+        state: n.state.toLowerCase(),
+        environment: n.environment?.displayName ?? '',
+        production: n.environment?.type === 'PRODUCTION',
+        url: httpsOnly(n.url),
+      })),
+  },
+  {
     key: 'people',
     label: 'people',
     field: 'confluencePageContributors',
@@ -36,17 +68,6 @@ const SOURCES = [
       const named = new Map(nodes.filter((n) => n.name).map((n) => [n.accountId, { name: n.name }]));
       return [...named.values()];
     },
-  },
-  {
-    key: 'pulls',
-    label: 'pull requests',
-    field: 'jiraWorkItemLinkedExternalPullRequests',
-    operation: 'ripple_pullRequests',
-    select: '... on ExternalPullRequest { title url status }',
-    on: 'issue',
-    read: (nodes) => nodes
-      .filter((n) => n.title)
-      .map((n) => ({ title: n.title, status: (n.status ?? 'UNKNOWN').toLowerCase(), url: httpsOnly(n.url) })),
   },
   {
     key: 'goals',
@@ -102,7 +123,7 @@ export function createBlastRadius({
   return async function blastRadius(ids) {
     const targets = aris(ids);
     const deadline = now() + budgetMs;
-    const result = { linked: [], pulls: [], goals: [], people: [], incomplete: [] };
+    const result = { linked: [], pulls: [], deployments: [], goals: [], people: [], incomplete: [] };
     const wanted = SOURCES.filter((source) => targets[source.on]);
     const read = new Set();
     let pending = wanted;
@@ -136,6 +157,7 @@ export function createBlastRadius({
       }
     }
     result.incomplete = wanted.filter((source) => !read.has(source)).map((source) => source.label);
+    result.reach = howFar(result);
     return result;
   };
 }
