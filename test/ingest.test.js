@@ -117,3 +117,40 @@ test('a change inside a function is reported with the function name, which git p
   const built = buildReport({ diff: inside, branch: 'OB-9-faster', messages: '', map, stage: 'review', repo: 'shop' });
   assert.ok(built.files[0].words.includes('cart'));
 });
+
+const fileDiff = (path, line) => `diff --git a/${path} b/${path}
+--- a/${path}
++++ b/${path}
+@@ -1,0 +2 @@
++${line}
+`;
+
+test('a deployment carrying two tickets reports each ticket with only its own files', async () => {
+  const { reportsFor } = await import('../pipeline/ripple-report.mjs');
+  const commits = [
+    { message: 'OB-3 High availability', diff: fileDiff('terraform/memorystore.tf', 'replica_count = 1') },
+    { message: 'OB-6 Header badge', diff: fileDiff('src/frontend/rpc.go', 'items := getCart()') },
+    { message: 'OB-3 Tidy up', diff: fileDiff('terraform/variables.tf', 'replicas = 1') },
+  ];
+  const reports = reportsFor({ commits, branch: 'release/production/1', map, stage: 'live', environment: 'production', repo: 'shop' });
+  assert.deepEqual(reports.map((r) => [r.issues, r.stage, r.files.map((f) => f.path)]), [
+    [['OB-3'], 'live', ['terraform/memorystore.tf', 'terraform/variables.tf']],
+    [['OB-6'], 'live', ['src/frontend/rpc.go']],
+  ]);
+});
+
+test('a commit that names no ticket belongs to the ticket in the branch name', async () => {
+  const { reportsFor } = await import('../pipeline/ripple-report.mjs');
+  const commits = [{ message: 'fix the test', diff: fileDiff('src/checkoutservice/main.go', 'x') }];
+  const reports = reportsFor({ commits, branch: 'OB-9-speed-up-checkout', map, stage: 'review', repo: 'shop' });
+  assert.deepEqual(reports.map((r) => r.issues), [['OB-9']]);
+  assert.deepEqual(reportsFor({ commits, branch: 'main', map, stage: 'merged', repo: 'shop' }), []);
+});
+
+test('a deployment is compared with the previous deployment to the same place', async () => {
+  const { defaultBase } = await import('../pipeline/ripple-report.mjs');
+  assert.equal(defaultBase('release/production/4'), 'origin/release/production/3');
+  assert.equal(defaultBase('release/staging/1'), 'origin/release/staging/0');
+  assert.equal(defaultBase('main'), 'HEAD~1');
+  assert.equal(defaultBase('OB-9-speed-up-checkout'), 'origin/main');
+});

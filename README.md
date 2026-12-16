@@ -153,12 +153,15 @@ by Bitbucket Pipelines:
   production deployment from Teamwork Graph
 - Teamwork Graph returns the open pull requests, and a successful staging deployment for the expiry ticket
 
-Not yet verified: code reports arriving through the web trigger from a running pipeline, goals with real data, `rovo:mcp` after
+- The code-report web trigger: a request without the right token gets 403, and `pipeline/ripple-report.mjs` run against
+  a real production release wrote each of its two issues with only that issue's files
+
+Not yet verified: the same script sending from inside Bitbucket Pipelines, goals with real data, `rovo:mcp` after
 the Teamwork Graph scopes were added, and behaviour for a second user with restricted access.
 
 ## Production
 
-1. `npm test` (101 tests) and `forge lint -e production`.
+1. `npm test` (104 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same
