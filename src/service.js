@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { diffDecisions, extractDecisions, onlyAdds, withDecisionFrom } from './core/decisions.js';
 import { codeLink } from './core/code.js';
+import { followUpFor } from './core/comment.js';
 import { candidateQueries, rankImpacts, scoreIssue } from './core/matcher.js';
 import { decide as decideAction } from './core/verdict.js';
 
@@ -167,6 +168,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
           status,
           ...(status !== 'open' && old?.finished && { finished: true }),
           ...(old?.commentId && { commentId: old.commentId }),
+          ...(old?.followUp && old.baseVersion === match.baseVersion && { followUp: old.followUp }),
         });
       }
       await api.writeImpacts(key, rest.slice(0, MAX_ENTRIES_PER_ISSUE));
@@ -281,6 +283,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
           status: closed ? 'resolved' : entry.status,
           ...(closed && { closed }),
           ...(entry.late && { late: true }),
+          ...(entry.followUp && { followUp: entry.followUp }),
           context: issue.code,
         });
       }
@@ -360,6 +363,31 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     return { ...entry, status };
   }
 
+  /** Makes the ticket for the work a change calls for, as the person asking. Once per flag. */
+  async function followUp({ changeId, issueKey }) {
+    if (!ISSUE_KEY.test(issueKey ?? '')) throw new Error('Unknown issue');
+    const issue = await api.userIssue(issueKey);
+    if (!issue) throw new Error('You do not have access to this');
+    const entry = issue.entries.find((e) => e.changeId === changeId);
+    if (!entry) throw new Error('This decision has changed again. Reload to see the latest.');
+    const details = await pageReader()(entry);
+    if (!details) throw new Error('You do not have access to this');
+    if (entry.followUp) return { key: entry.followUp };
+    if (entry.status === 'dismissed') throw new Error('This ticket was marked not affected. Undo that first.');
+
+    const project = issueKey.slice(0, issueKey.lastIndexOf('-'));
+    const { summary, doc } = followUpFor(issueKey, { ...details, pageId: entry.pageId, decision: judge(details, issue.code).decision });
+    const key = await api.createUserIssue(project, await api.userIssueType(project), summary, doc, 'followup');
+    await api.userWriteImpacts(issueKey, issue.entries.map((e) => (e === entry ? { ...e, followUp: key } : e)));
+    try {
+      await api.userRelateIssues(key, issueKey);
+    } catch (error) {
+      // A site can rename or remove the link type. The description still names the issue.
+      log(`Could not link ${key} to ${issueKey}: ${error.message}`);
+    }
+    return { key };
+  }
+
   /**
    * For recording a demo more than once: puts a changed decision back to its old
    * wording, and removes what Ripple wrote about the change. Demo pages only.
@@ -404,5 +432,5 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     await store.saveImpacted(pageId, decisionId, []);
   }
 
-  return { analyzePage, checkIssue, listForViewer, bannerFor, decide, reset };
+  return { analyzePage, checkIssue, listForViewer, bannerFor, decide, followUp, reset };
 }

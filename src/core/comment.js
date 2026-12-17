@@ -31,3 +31,20 @@ export function commentDoc(change, { includeWording = false } = {}) {
   if (href) content.push(paragraph('Open the decision page', [{ type: 'link', attrs: { href } }]));
   return { type: 'doc', version: 1, content };
 }
+
+/**
+ * The ticket Ripple drafts for the work a changed decision calls for. Like the
+ * comment, it is readable by people who may not see the decision page, so it
+ * names the ticket and links to the page and quotes neither.
+ */
+export function followUpFor(issueKey, change) {
+  const { action, reason } = change.decision;
+  const summary = reason ? `${action}: follow-up for ${issueKey}` : `Follow up on ${issueKey} after a decision changed`;
+  const content = [
+    paragraph(`${issueKey} was planned against a decision that has since changed. The old and new wording are on the decision page, for anyone who can open it.`),
+    ...(reason ? [paragraph(`What to do: ${action}. ${reason}`)] : []),
+  ];
+  const href = neutralUrl(change.pageUrl, change.pageId);
+  if (href) content.push(paragraph('Open the decision page', [{ type: 'link', attrs: { href } }]));
+  return { summary, doc: { type: 'doc', version: 1, content } };
+}

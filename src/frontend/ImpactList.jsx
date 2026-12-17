@@ -9,6 +9,7 @@ import { BlastRadius } from './BlastRadius.jsx';
 import { ConfirmModal } from './ConfirmModal.jsx';
 import { Diff } from './Diff.jsx';
 import { Flow, stageLabel } from './Flow.jsx';
+import { FollowUp } from './FollowUp.jsx';
 
 /** The changes the viewer may see, and the things they can do about them. */
 export function useChanges(refresh = 0) {
@@ -45,6 +46,8 @@ export function useChanges(refresh = 0) {
     dismiss: move('dismissed'),
     resolve: move('resolved'),
     undo: move('undo'),
+    // Rejects, like confirm.
+    followUp: (change, impact) => act('followUp', { changeId: change.id, issueKey: impact.key }),
     reset: (change) => act('resetDemo', { changeId: change.id, pageId: change.pageId }).catch(fail),
   };
 }
@@ -132,6 +135,7 @@ function TicketCard({ change, impact, actions }) {
         {open && <Why impact={impact} />}
         {open && impact.status !== 'dismissed' && <BlastRadius issueId={impact.id} pageId={change.pageId} code={impact.code} />}
         <Review change={change} impact={impact} actions={actions} />
+        <FollowUp change={change} impact={impact} actions={actions} />
       </Stack>
     </Box>
   );
@@ -295,6 +299,7 @@ function IssueChange({ change, impact, actions }) {
         </Box>
       )}
       <Review change={change} impact={impact} actions={actions} />
+      <FollowUp change={change} impact={impact} actions={actions} />
       {impact.status !== 'dismissed' && <BlastRadius issueId={impact.id} pageId={change.pageId} code={impact.code} />}
     </Stack>
   );

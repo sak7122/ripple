@@ -20,6 +20,7 @@ const contextIssue = (req) => req.context.extension?.issue?.key;
 
 resolver.define('listChanges', (req) => service.listForViewer({ issueKey: contextIssue(req) }));
 resolver.define('decide', (req) => service.decide(req.payload));
+resolver.define('followUp', (req) => service.followUp(req.payload));
 // The page ID comes from Forge's context, like the issue key.
 resolver.define('pageBanner', (req) => service.bannerFor(req.context.extension?.content?.id));
 resolver.define('resetDemo', (req) => {

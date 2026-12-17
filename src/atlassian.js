@@ -263,6 +263,15 @@ export const atlassian = {
     if (!response.ok) throw new Error(`Linking ${blocker} to ${blocked} failed with status ${response.status}`);
   },
 
+  async userRelateIssues(from, to) {
+    const response = await api.asUser().requestJira(route`/rest/api/3/issueLink`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ type: { name: 'Relates' }, inwardIssue: { key: from }, outwardIssue: { key: to } }),
+    });
+    if (!response.ok) throw new Error(`Linking ${from} to ${to} failed with status ${response.status}`);
+  },
+
   async addComment(issueKey, change) {
     const body = commentDoc(change, { includeWording: change.includeWording });
     const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {

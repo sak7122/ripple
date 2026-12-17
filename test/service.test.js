@@ -675,3 +675,108 @@ test('a ticket caught later stays flagged when the sample decision is reworded',
   await edit('Use gRPC for the public payments API');
   assert.deepEqual(statuses(await service.listForViewer()), ['PAY-1 open', 'PAY-7 open']);
 });
+
+/** A flagged ticket in production, and a Jira that records what is created in it. */
+async function migrating({ failLink = false } = {}) {
+  const texts = { 1: 'Store shopping carts in Redis', 2: 'Store shopping carts in PostgreSQL' };
+  const state = { current: 2, created: [], links: [], hidden: false, pageHidden: false };
+  const properties = new Map();
+  const code = {
+    stage: 'live', environment: 'Production', uses: ['redis'],
+    touches: [{ name: 'cartservice', uses: ['redis'], about: ['cart'], calls: [], files: ['cart.go'], words: ['cart'] }],
+  };
+  const page = (v = state.current) => ({ title: 'Cart storage', version: v, url: 'https://x.atlassian.net/wiki/spaces/S/pages/7/Cart+storage', doc: doc(texts[v]) });
+  const issue = (key) => ({ id: '1', key, summary: 'Add failover', issueStatus: '', entries: structuredClone(properties.get(key) ?? []), code });
+  const write = async (key, entries) => properties.set(key, structuredClone(entries));
+  const api = {
+    getPage: async (id, version) => page(version),
+    userPage: async (id, version) => (state.pageHidden ? null : page(version)),
+    searchIssues: async (jql) => (jql.includes('rippleUses') ? [{ key: 'OB-2', fields: { summary: 'Add failover' }, properties: { 'ripple-code': code } }] : []),
+    taggedIssues: async () => [...properties].filter(([, e]) => e.length).map(([key]) => key),
+    readImpacts: async (key) => structuredClone(properties.get(key) ?? []),
+    writeImpacts: write,
+    userWriteImpacts: write,
+    userIssue: async (key) => (state.hidden ? null : issue(key)),
+    userImpactedIssues: async () => [...properties.keys()].map(issue),
+    userIssueType: async () => '10001',
+    createUserIssue: async (project, type, summary, description, kind) => {
+      state.created.push({ project, summary, description, kind });
+      return `OB-${90 + state.created.length}`;
+    },
+    userRelateIssues: async (a, b) => {
+      if (failLink) throw new Error('no such link type');
+      state.links.push([a, b]);
+    },
+  };
+  const snapshots = new Map();
+  const store = {
+    getSnapshot: async (id) => snapshots.get(id),
+    saveSnapshot: async (id, s) => snapshots.set(id, s),
+    getImpacted: async () => undefined,
+    saveImpacted: async () => {},
+    getSample: async () => undefined,
+  };
+  const service = createService({ api, store, log: () => {} });
+  const [{ changeId }] = await service.analyzePage('7');
+  const edit = async (text) => {
+    state.current += 1;
+    texts[state.current] = text;
+    await service.analyzePage('7');
+  };
+  return { service, state, changeId, edit };
+}
+
+test('a follow-up ticket is made in the same project, linked, and remembered', async () => {
+  const { service, state, changeId } = await migrating();
+  assert.deepEqual(await service.followUp({ changeId, issueKey: 'OB-2' }), { key: 'OB-91' });
+  assert.equal(state.created.length, 1);
+  assert.equal(state.created[0].project, 'OB');
+  assert.equal(state.created[0].summary, 'Plan a migration: follow-up for OB-2');
+  assert.equal(state.created[0].kind, 'followup');
+  assert.deepEqual(state.links, [['OB-91', 'OB-2']]);
+  const [seen] = await service.listForViewer();
+  assert.equal(seen.impacts[0].followUp, 'OB-91');
+  assert.equal(seen.impacts[0].status, 'open');
+});
+
+test('asking twice gives the same ticket instead of a second one', async () => {
+  const { service, state, changeId } = await migrating();
+  await service.followUp({ changeId, issueKey: 'OB-2' });
+  assert.deepEqual(await service.followUp({ changeId, issueKey: 'OB-2' }), { key: 'OB-91' });
+  assert.equal(state.created.length, 1);
+});
+
+test('the follow-up ticket carries no decision wording or page title', async () => {
+  const { service, state, changeId } = await migrating();
+  await service.followUp({ changeId, issueKey: 'OB-2' });
+  assert.doesNotMatch(JSON.stringify(state.created), /Redis|PostgreSQL|redis|Cart|shopping/);
+});
+
+test('a site without the link type still gets the follow-up ticket', async () => {
+  const { service, changeId } = await migrating({ failLink: true });
+  assert.deepEqual(await service.followUp({ changeId, issueKey: 'OB-2' }), { key: 'OB-91' });
+});
+
+test('no follow-up ticket for someone who cannot see the issue or the decision', async () => {
+  for (const lock of ['hidden', 'pageHidden']) {
+    const { service, state, changeId } = await migrating();
+    state[lock] = true;
+    await assert.rejects(service.followUp({ changeId, issueKey: 'OB-2' }), /access/);
+    assert.equal(state.created.length, 0);
+  }
+});
+
+test('no follow-up ticket for work marked not affected', async () => {
+  const { service, state, changeId } = await migrating();
+  await service.decide({ changeId, issueKey: 'OB-2', verdict: 'dismissed' });
+  await assert.rejects(service.followUp({ changeId, issueKey: 'OB-2' }), /not affected/);
+  assert.equal(state.created.length, 0);
+});
+
+test('the follow-up is still linked from the ticket after the decision is reworded', async () => {
+  const { service, changeId, edit } = await migrating();
+  await service.followUp({ changeId, issueKey: 'OB-2' });
+  await edit('Store all shopping carts in PostgreSQL from March');
+  const [seen] = await service.listForViewer();
+  assert.equal(seen.impacts[0].followUp, 'OB-91');
+});
