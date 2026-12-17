@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { byReview, countsOf, heroOf, wordDiff } from '../src/core/view.js';
+import { byReview, countsOf, heroOf, verdictOf, wordDiff } from '../src/core/view.js';
 
 const impact = (key, { status = 'open', stage, kind = 'direct', environment = '', action = 'Read the ticket' } = {}) => ({
   key,
@@ -120,4 +120,21 @@ test('the hero labels the tickets that got furthest and counts the rest', () => 
 test('the hero is given ticket keys and actions, and no decision or ticket text', () => {
   const hero = heroOf([{ before: 'secret old', after: 'secret new', pageTitle: 'secret page', impacts: [impact('A-1')] }]);
   assert.doesNotMatch(JSON.stringify(hero), /secret|Summary of/);
+});
+
+test('the verdict on a flagged ticket is what to do about it', () => {
+  const open = { ...impact('A-1', { stage: 'review', action: 'Hold the merge' }) };
+  open.decision.why = 'Not merged yet.';
+  assert.deepEqual(verdictOf(open), { tone: 'warning', heading: 'Hold the merge', text: 'Not merged yet.' });
+});
+
+test('the verdict is louder once the code is deployed, and calm with no code', () => {
+  assert.equal(verdictOf(impact('A-1', { stage: 'live' })).tone, 'danger');
+  assert.equal(verdictOf(impact('A-1', { stage: 'deployed' })).tone, 'danger');
+  assert.equal(verdictOf(impact('A-1')).tone, 'information');
+});
+
+test('a ticket marked not affected is no longer told what to do', () => {
+  const verdict = verdictOf(impact('A-1', { status: 'dismissed', stage: 'review', action: 'Hold the merge' }));
+  assert.deepEqual(verdict, { tone: 'neutral', heading: 'Not affected', text: 'This ticket was reviewed. Nothing to do.' });
 });

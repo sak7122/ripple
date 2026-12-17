@@ -93,3 +93,13 @@ export function heroOf(changes) {
     more: Math.max(0, tickets.length - MAX_PINS),
   };
 }
+
+const TONES = { review: 'warning', merged: 'warning', deployed: 'danger', live: 'danger' };
+
+/** The headline on a ticket: what to do about it, until a person has said it is not affected. */
+export function verdictOf(impact) {
+  if (impact.status === 'dismissed') {
+    return { tone: 'neutral', heading: 'Not affected', text: 'This ticket was reviewed. Nothing to do.' };
+  }
+  return { tone: TONES[impact.code?.stage] ?? 'information', heading: impact.decision.action, text: impact.decision.why };
+}

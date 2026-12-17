@@ -4,7 +4,7 @@ import {
   Tab, TabList, TabPanel, Tabs, Text, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
-import { byReview } from '../core/view.js';
+import { byReview, verdictOf } from '../core/view.js';
 import { BlastRadius } from './BlastRadius.jsx';
 import { ConfirmModal } from './ConfirmModal.jsx';
 import { Diff } from './Diff.jsx';
@@ -98,7 +98,7 @@ function TicketCard({ change, impact, actions }) {
   return (
     <Box xcss={card}>
       <Stack space="space.100" alignInline="start">
-        <Heading as="h4">{impact.decision.action}</Heading>
+        <Heading as="h4">{verdictOf(impact).heading}</Heading>
         <Inline space="space.100" alignBlock="center" shouldWrap>
           <Link href={`/browse/${impact.key}`} openNewTab>{impact.key}</Link>
           <Text>{impact.summary}</Text>
@@ -208,15 +208,14 @@ const STEPS = [
   { stage: 'deployed', label: 'Deployed' },
   { stage: 'live', label: 'Production' },
 ];
-const TONES = {
-  none: 'information', review: 'warning', merged: 'warning', deployed: 'danger', live: 'danger',
-};
 const verdict = (tone) => xcss({
   backgroundColor: `color.background.${tone}`,
   borderRadius: 'border.radius',
   padding: 'space.200',
 });
-const VERDICTS = { information: verdict('information'), warning: verdict('warning'), danger: verdict('danger') };
+const VERDICTS = {
+  information: verdict('information'), warning: verdict('warning'), danger: verdict('danger'), neutral: verdict('neutral'),
+};
 
 function HowFar({ code }) {
   const at = STEPS.findIndex((step) => step.stage === code.stage);
@@ -235,14 +234,14 @@ function HowFar({ code }) {
 }
 
 function IssueChange({ change, impact, actions }) {
-  const tone = TONES[impact.code?.stage ?? 'none'] ?? 'information';
+  const { tone, heading, text } = verdictOf(impact);
   return (
     <Stack space="space.200">
       <Box xcss={VERDICTS[tone]}>
         <Stack space="space.075">
-          <Text size="small" weight="bold" color={`color.text.${tone}`}>THE DECISION BEHIND THIS TICKET CHANGED</Text>
-          <Heading as="h2">{impact.decision.action}</Heading>
-          <Text>{impact.decision.why}</Text>
+          <Text size="small" weight="bold" color={tone === 'neutral' ? 'color.text.subtle' : `color.text.${tone}`}>THE DECISION BEHIND THIS TICKET CHANGED</Text>
+          <Heading as="h2">{heading}</Heading>
+          <Text>{text}</Text>
         </Stack>
       </Box>
       <Diff before={change.before} after={change.after} />

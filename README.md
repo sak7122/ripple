@@ -180,7 +180,7 @@ Not yet verified: goals with real data, and behaviour for a second user with res
 
 ## Production
 
-1. `npm test` (158 tests) and `forge lint -e production`.
+1. `npm test` (161 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same
