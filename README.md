@@ -206,3 +206,12 @@ Not yet verified: goals with real data, and behaviour for a second user with res
 - Giving a verdict needs permission to edit the issue.
 - Anyone who can view an issue can read its `ripple` property through the Jira API, including which
   topic words matched. It does not contain the decision text.
+
+## Credits
+
+Third-party work used in Ripple's hero animation:
+
+- [three.js](https://github.com/mrdoob/three.js) r128, MIT License, Copyright © 2010-2021 three.js authors
+- Sky: [Qwantani Dusk 2](https://polyhaven.com/a/qwantani_dusk_2) from Poly Haven, CC0
+- Splash sound: [6 short water splashes](https://opengameart.org/content/6-short-water-splashes) by ezwa,
+  from OpenGameArt, CC0
