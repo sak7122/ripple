@@ -7,6 +7,15 @@ import { decide as decideAction } from './core/verdict.js';
 const MAX_ENTRIES_PER_ISSUE = 10;
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
 
+// What a person can do to a flag, by the state it is in. Anything else changes nothing.
+const NEXT = {
+  confirmed: { open: 'confirmed' },
+  dismissed: { open: 'dismissed' },
+  resolved: { confirmed: 'resolved' },
+  // A confirmation is not undone: its comment is already posted.
+  undo: { dismissed: 'open', resolved: 'confirmed' },
+};
+
 const fingerprint = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 /**
@@ -143,13 +152,15 @@ export function createService({ api, store, demoPages = [], now = () => new Date
       const rest = entries.filter((e) => !same(e));
       if (match) {
         const { level, score, evidence } = match.impact;
+        const status = await verdictToKeep(old, match.baseVersion, diff, textAt);
         rest.unshift({
           ...change,
           baseVersion: match.baseVersion,
           level,
           score,
           evidence,
-          status: await verdictToKeep(old, match.baseVersion, diff, textAt),
+          status,
+          ...(status !== 'open' && old?.finished && { finished: true }),
           ...(old?.commentId && { commentId: old.commentId }),
         });
       }
@@ -199,9 +210,13 @@ export function createService({ api, store, demoPages = [], now = () => new Date
         if (pageId && entry.pageId !== pageId) continue;
         const id = `${entry.changeId}@${entry.baseVersion}`;
         if (!changes.has(id)) changes.set(id, { entry, impacts: [] });
-        const { level, score, evidence, status } = entry;
+        const { level, score, evidence } = entry;
+        // Closing a ticket after it was confirmed deals with it. One that was already closed then is another matter.
+        const closed = entry.status === 'confirmed' && !entry.finished && issue.done === true;
         changes.get(id).impacts.push({
-          key: issue.key, id: issue.id, summary: issue.summary, issueStatus: issue.issueStatus, level, score, evidence, status,
+          key: issue.key, id: issue.id, summary: issue.summary, issueStatus: issue.issueStatus, level, score, evidence,
+          status: closed ? 'resolved' : entry.status,
+          ...(closed && { closed }),
           context: issue.code,
         });
       }
@@ -228,7 +243,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     const tickets = new Map();
     for (const change of await listForViewer({ pageId })) {
       for (const { key, summary, status, decision } of change.impacts) {
-        if (status !== 'dismissed' && !tickets.has(key)) tickets.set(key, { key, summary, action: decision.action });
+        if (status !== 'dismissed' && status !== 'resolved' && !tickets.has(key)) tickets.set(key, { key, summary, action: decision.action });
       }
     }
     if (!tickets.size) return null;
@@ -245,7 +260,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
 
   /** Records a person's verdict, as that person. Confirming also comments. */
   async function decide({ changeId, issueKey, verdict, includeWording }) {
-    if (verdict !== 'confirmed' && verdict !== 'dismissed') throw new Error('Unknown verdict');
+    if (!Object.hasOwn(NEXT, verdict ?? '')) throw new Error('Unknown verdict');
     if (!ISSUE_KEY.test(issueKey ?? '')) throw new Error('Unknown issue');
     const issue = await api.userIssue(issueKey);
     if (!issue) throw new Error('You do not have access to this');
@@ -253,11 +268,13 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     if (!entry) throw new Error('This decision has changed again. Reload to see the latest.');
     const details = await pageReader()(entry);
     if (!details) throw new Error('You do not have access to this');
-    if (entry.status !== 'open') return entry;
+    const status = NEXT[verdict][entry.status];
+    if (!status) return entry;
 
+    const finished = verdict === 'confirmed' && issue.done ? { finished: true } : {};
     const withStatus = (status, extra) => issue.entries.map((e) => (e === entry ? { ...e, ...extra, status } : e));
     // Saved before commenting, so a refused save can never lead to repeat comments.
-    await api.userWriteImpacts(issueKey, withStatus(verdict));
+    await api.userWriteImpacts(issueKey, withStatus(status, finished));
     if (verdict === 'confirmed') {
       let commentId;
       try {
@@ -273,10 +290,10 @@ export function createService({ api, store, demoPages = [], now = () => new Date
       }
       // Remembered so a demo reset can take the comment away again.
       if (commentId && demoPages.includes(entry.pageId)) {
-        await api.userWriteImpacts(issueKey, withStatus(verdict, { commentId }));
+        await api.userWriteImpacts(issueKey, withStatus(status, { ...finished, commentId }));
       }
     }
-    return { ...entry, status: verdict };
+    return { ...entry, status };
   }
 
   /**

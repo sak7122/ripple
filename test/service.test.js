@@ -10,9 +10,9 @@ const doc = (value) => ({
 /** Jira and Confluence are shared; each installation gets its own storage. */
 function setup() {
   const versions = { 1: 'Use REST for the payments API', 2: 'Use gRPC for the payments API' };
-  const state = { current: 2, comments: [], hidden: new Set(), pageHidden: false, failSearch: false, failComment: false };
+  const state = { current: 2, comments: [], hidden: new Set(), done: new Set(), pageHidden: false, failSearch: false, failComment: false };
   const properties = new Map();
-  const issue = (key) => ({ id: `100${key.slice(-1)}`, key, summary: 'REST payments API work', issueStatus: 'To Do', entries: structuredClone(properties.get(key) ?? []) });
+  const issue = (key) => ({ id: `100${key.slice(-1)}`, key, summary: 'REST payments API work', issueStatus: 'To Do', done: state.done.has(key), entries: structuredClone(properties.get(key) ?? []) });
   const page = (version) => {
     const v = version ?? state.current;
     return { title: 'Payments design', version: v, url: 'https://x/wiki/pages/99', doc: doc(versions[v]) };
@@ -471,4 +471,74 @@ test('the banner is only asked about a real page ID', async () => {
   const { service } = setup();
   assert.equal(await service.bannerFor(undefined), null);
   assert.equal(await service.bannerFor('99 OR 1=1'), null);
+});
+
+test('not affected can be undone', async () => {
+  const { service, changeId } = await flagged();
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'dismissed' });
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'undo' });
+  assert.deepEqual(statuses(await service.listForViewer()), ['PAY-1 open', 'PAY-2 open']);
+});
+
+test('undo does nothing to a confirmed ticket, whose comment is already posted', async () => {
+  const { service, changeId } = await flagged();
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'confirmed' });
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'undo' });
+  assert.deepEqual(statuses(await service.listForViewer()), ['PAY-1 confirmed', 'PAY-2 open']);
+});
+
+test('a confirmed ticket can be marked resolved, without another comment, and reopened', async () => {
+  const { service, state, changeId } = await flagged();
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'confirmed' });
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'resolved' });
+  assert.deepEqual(statuses(await service.listForViewer()), ['PAY-1 resolved', 'PAY-2 open']);
+  assert.deepEqual(state.comments, ['PAY-1']);
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'undo' });
+  assert.deepEqual(statuses(await service.listForViewer()), ['PAY-1 confirmed', 'PAY-2 open']);
+});
+
+test('only a confirmed ticket can be marked resolved', async () => {
+  const { service, changeId } = await flagged();
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'resolved' });
+  assert.deepEqual(statuses(await service.listForViewer()), ['PAY-1 open', 'PAY-2 open']);
+});
+
+test('a confirmed ticket is resolved once it is moved to done, and not before', async () => {
+  const { service, state, changeId } = await flagged();
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'confirmed' });
+  state.done.add('PAY-1');
+  const [done] = await service.listForViewer({ issueKey: 'PAY-1' });
+  assert.equal(done.impacts[0].status, 'resolved');
+  assert.equal(done.impacts[0].closed, true);
+  state.done.delete('PAY-1');
+  const [reopened] = await service.listForViewer({ issueKey: 'PAY-1' });
+  assert.equal(reopened.impacts[0].status, 'confirmed');
+});
+
+test('a ticket nobody has looked at is not resolved by being done', async () => {
+  const { service, state } = await flagged();
+  state.done.add('PAY-1');
+  assert.deepEqual(statuses(await service.listForViewer()), ['PAY-1 open', 'PAY-2 open']);
+});
+
+test('a ticket that was already done when it was confirmed stays confirmed', async () => {
+  const { service, state, changeId } = await flagged();
+  state.done.add('PAY-1');
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'confirmed' });
+  assert.deepEqual(statuses(await service.listForViewer()), ['PAY-1 confirmed', 'PAY-2 open']);
+});
+
+test('that a ticket was already done survives wording being added to the decision', async () => {
+  const { service, state, changeId, edit } = await flagged();
+  state.done.add('PAY-1');
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'confirmed' });
+  assert.deepEqual(statuses(await edit('Use gRPC for the public payments API')), ['PAY-1 confirmed', 'PAY-2 open']);
+});
+
+test('a resolved ticket drops out of the banner', async () => {
+  const { service, changeId } = await flagged();
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'confirmed' });
+  await service.decide({ changeId, issueKey: 'PAY-1', verdict: 'resolved' });
+  const banner = await service.bannerFor('99');
+  assert.deepEqual(banner.tickets.map((t) => t.key), ['PAY-2']);
 });

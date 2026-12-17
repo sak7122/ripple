@@ -12,7 +12,7 @@ export function flowOf(impacts) {
   };
 
   for (const impact of impacts) {
-    if (impact.status === 'dismissed') continue;
+    if (impact.status === 'dismissed' || impact.status === 'resolved') continue;
     if (!impact.code) {
       unlinked.push(impact);
       continue;

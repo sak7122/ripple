@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Button, Heading, Inline, Link, Lozenge, ModalTransition, SectionMessage, Spinner, Stack,
+  Box, Button, Heading, Inline, Link, Lozenge, ModalTransition, ProgressBar, SectionMessage, Spinner, Stack,
   Tab, TabList, TabPanel, Tabs, Text, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
-import { byReview, verdictOf } from '../core/view.js';
+import { byReview, progressOf, verdictOf } from '../core/view.js';
 import { BlastRadius } from './BlastRadius.jsx';
 import { ConfirmModal } from './ConfirmModal.jsx';
 import { Diff } from './Diff.jsx';
@@ -32,6 +32,9 @@ export function useChanges(refresh = 0) {
     }
   };
 
+  const move = (verdict) => (change, impact) =>
+    act('decide', { changeId: change.id, issueKey: impact.key, verdict }).catch(fail);
+
   return {
     changes,
     error,
@@ -39,8 +42,9 @@ export function useChanges(refresh = 0) {
     // Rejects, so the dialog that asked can show what went wrong.
     confirm: (change, impact, includeWording) =>
       act('decide', { changeId: change.id, issueKey: impact.key, verdict: 'confirmed', includeWording }),
-    dismiss: (change, impact) =>
-      act('decide', { changeId: change.id, issueKey: impact.key, verdict: 'dismissed' }).catch(fail),
+    dismiss: move('dismissed'),
+    resolve: move('resolved'),
+    undo: move('undo'),
     reset: (change) => act('resetDemo', { changeId: change.id, pageId: change.pageId }).catch(fail),
   };
 }
@@ -60,8 +64,24 @@ const note = xcss({
 
 function Review({ change, impact, actions }) {
   const [asking, setAsking] = useState(false);
-  if (impact.status === 'confirmed') return <Lozenge appearance="success">Confirmed</Lozenge>;
-  if (impact.status === 'dismissed') return <Lozenge>Not affected</Lozenge>;
+  const settled = (lozenge, label, action) => (
+    <Inline space="space.100" alignBlock="center" shouldWrap>
+      {lozenge}
+      {action && <Button spacing="compact" isDisabled={actions.busy} onClick={() => action(change, impact)}>{label}</Button>}
+    </Inline>
+  );
+  if (impact.status === 'confirmed') {
+    return settled(<Lozenge appearance="inprogress">Confirmed</Lozenge>, 'Mark resolved', actions.resolve);
+  }
+  if (impact.status === 'resolved') {
+    // A ticket resolved by being closed comes back by itself if it is reopened.
+    return settled(
+      <Lozenge appearance="success">{impact.closed ? 'Resolved: ticket is done' : 'Resolved'}</Lozenge>,
+      'Undo',
+      impact.closed ? null : actions.undo,
+    );
+  }
+  if (impact.status === 'dismissed') return settled(<Lozenge>Not affected</Lozenge>, 'Undo', actions.undo);
   return (
     <Inline space="space.100" shouldWrap>
       <Button appearance="primary" isDisabled={actions.busy} onClick={() => setAsking(true)}>Confirm and comment</Button>
@@ -144,8 +164,22 @@ function Reset({ change, actions }) {
 const TABS = [
   { id: 'open', label: 'Needs review', empty: 'Nothing is waiting for review.' },
   { id: 'confirmed', label: 'Confirmed', empty: 'Nothing has been confirmed yet.' },
+  { id: 'resolved', label: 'Resolved', empty: 'Nothing has been resolved yet.' },
   { id: 'dismissed', label: 'Not affected', empty: 'Nothing has been marked not affected.' },
 ];
+
+function Progress({ impacts }) {
+  const { handled, total } = progressOf(impacts);
+  if (!total) return null;
+  return (
+    <Stack space="space.050">
+      <Text size="small" color="color.text.subtle">
+        {handled === total ? `All ${total} handled` : `${handled} of ${total} handled`}
+      </Text>
+      <ProgressBar value={handled / total} appearance={handled === total ? 'success' : 'default'} ariaLabel="Tickets handled" />
+    </Stack>
+  );
+}
 
 function ChangeCard({ change, actions }) {
   const groups = byReview(change.impacts);
@@ -157,6 +191,7 @@ function ChangeCard({ change, actions }) {
           <Link href={change.pageUrl} openNewTab>Open decision page</Link>
         </Inline>
         <Diff before={change.before} after={change.after} />
+        <Progress impacts={change.impacts} />
         <Flow impacts={change.impacts} />
         <Tabs id={`ripple-${change.id}-${change.version}`}>
           <TabList>
@@ -214,7 +249,8 @@ const verdict = (tone) => xcss({
   padding: 'space.200',
 });
 const VERDICTS = {
-  information: verdict('information'), warning: verdict('warning'), danger: verdict('danger'), neutral: verdict('neutral'),
+  information: verdict('information'), warning: verdict('warning'), danger: verdict('danger'),
+  neutral: verdict('neutral'), success: verdict('success'),
 };
 
 function HowFar({ code }) {

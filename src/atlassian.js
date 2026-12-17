@@ -58,6 +58,7 @@ const toIssue = (issue) => ({
   key: issue.key,
   summary: issue.fields?.summary ?? '',
   issueStatus: issue.fields?.status?.name ?? '',
+  done: issue.fields?.status?.statusCategory?.key === 'done',
   entries: issue.properties?.[PROPERTY]?.entries ?? [],
   code: issue.properties?.[CODE_PROPERTY],
 });

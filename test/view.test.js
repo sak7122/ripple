@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { byReview, countsOf, heroOf, verdictOf, wordDiff } from '../src/core/view.js';
+import { byReview, countsOf, heroOf, progressOf, verdictOf, wordDiff } from '../src/core/view.js';
 
 const impact = (key, { status = 'open', stage, kind = 'direct', environment = '', action = 'Read the ticket' } = {}) => ({
   key,
@@ -137,4 +137,25 @@ test('the verdict is louder once the code is deployed, and calm with no code', (
 test('a ticket marked not affected is no longer told what to do', () => {
   const verdict = verdictOf(impact('A-1', { status: 'dismissed', stage: 'review', action: 'Hold the merge' }));
   assert.deepEqual(verdict, { tone: 'neutral', heading: 'Not affected', text: 'This ticket was reviewed. Nothing to do.' });
+});
+
+test('a resolved ticket is no longer counted or drawn in the hero', () => {
+  const changes = [change(impact('A-1', { status: 'resolved', stage: 'live' }))];
+  assert.deepEqual(countsOf(changes), { flagged: 0, live: 0, unmerged: 0, review: 0 });
+  assert.deepEqual(heroOf(changes).pins, []);
+});
+
+test('resolved tickets have their own group', () => {
+  assert.deepEqual(byReview([impact('A-1', { status: 'resolved' })]).resolved.map((i) => i.key), ['A-1']);
+});
+
+test('progress counts tickets that were resolved or ruled out', () => {
+  const impacts = ['open', 'confirmed', 'resolved', 'dismissed', 'open'].map((status, i) => impact(`A-${i}`, { status }));
+  assert.deepEqual(progressOf(impacts), { handled: 2, total: 5 });
+});
+
+test('a resolved ticket is no longer told what to do', () => {
+  assert.deepEqual(verdictOf(impact('A-1', { status: 'resolved', stage: 'live' })), {
+    tone: 'success', heading: 'Resolved', text: 'This ticket has been dealt with.',
+  });
 });

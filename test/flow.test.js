@@ -46,3 +46,9 @@ test('dismissed tickets are not drawn', () => {
   ]);
   assert.deepEqual([tree, unlinked], [[], []]);
 });
+
+test('a resolved ticket is left out of the flow', () => {
+  const { tree, unlinked } = flowOf([{ key: 'A-1', status: 'resolved', code: null }]);
+  assert.deepEqual(tree, []);
+  assert.deepEqual(unlinked, []);
+});

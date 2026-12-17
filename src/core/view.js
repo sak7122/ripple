@@ -12,7 +12,7 @@ function flaggedTickets(changes) {
   const tickets = new Map();
   for (const change of changes ?? []) {
     for (const impact of change.impacts) {
-      if (impact.status === 'dismissed') continue;
+      if (impact.status === 'dismissed' || impact.status === 'resolved') continue;
       const known = tickets.get(impact.key);
       if (!known || ringOf(impact) > ringOf(known)) tickets.set(impact.key, impact);
     }
@@ -34,9 +34,15 @@ export function countsOf(changes) {
 }
 
 export function byReview(impacts) {
-  const groups = { open: [], confirmed: [], dismissed: [] };
+  const groups = { open: [], confirmed: [], resolved: [], dismissed: [] };
   for (const impact of impacts) groups[impact.status]?.push(impact);
   return groups;
+}
+
+/** How much of one change's work has been dealt with: fixed, or ruled out. */
+export function progressOf(impacts) {
+  const { resolved, dismissed } = byReview(impacts);
+  return { handled: resolved.length + dismissed.length, total: impacts.length };
 }
 
 // Word-by-word comparison is quadratic. A decision is a sentence or two.
@@ -100,6 +106,9 @@ const TONES = { review: 'warning', merged: 'warning', deployed: 'danger', live: 
 export function verdictOf(impact) {
   if (impact.status === 'dismissed') {
     return { tone: 'neutral', heading: 'Not affected', text: 'This ticket was reviewed. Nothing to do.' };
+  }
+  if (impact.status === 'resolved') {
+    return { tone: 'success', heading: 'Resolved', text: 'This ticket has been dealt with.' };
   }
   return { tone: TONES[impact.code?.stage] ?? 'information', heading: impact.decision.action, text: impact.decision.why };
 }
