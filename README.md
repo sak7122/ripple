@@ -12,8 +12,15 @@ Ripple finds that work, shows why it matched, and lets a person confirm before a
 4. Review them in the **Ripple** page in Confluence or the **Ripple** panel on a Jira issue. The decision page
    itself shows a banner with the tickets that may still follow an older version.
    *Confirm* adds a comment as you, with a link to the decision page. The page's title and wording go into the
-   comment only if you tick the box for that. *Not affected* dismisses it.
-5. Press **Show blast radius** on an affected issue to see what else the change reaches, read live from
+   comment only if you tick the box for that. *Not affected* dismisses it, and can be undone.
+   *Create migration ticket* (or *Create follow-up ticket*) shows the ticket it would make, then creates it as
+   you, linked to the flagged issue. A confirmed issue is **resolved** once someone marks it so or it is moved to
+   Done, and each change shows how many of its issues have been handled.
+5. Ripple keeps watching. An issue created or edited after the decision changed, and an issue a pipeline reports
+   code for, is checked against the changed decision and flagged as *new since the change*.
+6. Before changing a decision at all, **What would this break?** on the Ripple page takes the decision as it is
+   and as it might be, and lists the issues the change would reach. It writes nothing.
+7. Press **Show blast radius** on an affected issue to see what else the change reaches, read live from
    Atlassian Teamwork Graph. It starts with **how far the old decision got**, because that decides what to do:
    no code yet, in an open pull request, merged, deployed, or live in production. Below that are linked work
    items, pull requests, deployments, linked goals, and the people who worked on the decision page. Ask the
@@ -176,11 +183,19 @@ by Bitbucket Pipelines:
   leave unset in production): it put the changed decision back without being detected as a change, cleared the flags on
   all six issues and deleted the comment posted during the take, and the same edit was detected again afterwards
 
+Verified in development (17 December 2026, version 5.17.0), on the sample data:
+
+- *Undo* put a dismissed issue back in review
+- *Mark resolved*, and moving a confirmed issue to Done, both showed it as resolved
+- *Create migration ticket* made a linked issue, which Ripple did not flag
+- An issue created by hand in Jira after the sample decision changed was flagged within a minute
+- *What would this break?* listed the issues a REST to GraphQL change would reach
+
 Not yet verified: goals with real data, and behaviour for a second user with restricted access.
 
 ## Production
 
-1. `npm test` (161 tests) and `forge lint -e production`.
+1. `npm test` (205 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same
@@ -206,6 +221,8 @@ Not yet verified: goals with real data, and behaviour for a second user with res
   the function they are in, mention what the called component is about.
 - Anyone who can view an issue can read its `ripple-code` property, including file paths from the repository.
 - A search considers at most 300 candidate issues per changed decision.
+- New and edited issues are checked against decisions that flagged at least one issue when they changed. A change
+  that flagged nothing is not watched. A sample decision only catches new issues in the project it was made in.
 - The overview lists at most 100 affected issues, and each issue keeps its latest 10 impacts.
 - Giving a verdict needs permission to edit the issue.
 - Anyone who can view an issue can read its `ripple` property through the Jira API, including which
