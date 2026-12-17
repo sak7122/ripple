@@ -95,6 +95,8 @@ export const atlassian = {
 
   searchIssues: (jql) => search(api.asApp(), { jql, fields: FIELDS, properties: [CODE_PROPERTY] }, MAX_CANDIDATES),
 
+  userSearchIssues: (jql) => search(api.asUser(), { jql, fields: FIELDS, properties: [CODE_PROPERTY] }, MAX_LISTED),
+
   async taggedIssues(pageId) {
     const issues = await search(api.asApp(), { jql: pageClause(pageId), fields: ['summary'] }, MAX_CANDIDATES);
     return issues.map((issue) => issue.key);

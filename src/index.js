@@ -45,6 +45,11 @@ resolver.define('changeSample', (req) => {
   return sample.change(req.payload);
 });
 
+resolver.define('preview', (req) => {
+  if (req.context.moduleKey !== 'ripple-overview') throw new Error('A decision can only be tried out from the Ripple page');
+  return service.preview(req.payload);
+});
+
 export const handler = resolver.getDefinitions();
 
 export const onCodeReport = (request) =>

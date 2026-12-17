@@ -7,6 +7,7 @@ import { decide as decideAction } from './core/verdict.js';
 
 const MAX_ENTRIES_PER_ISSUE = 10;
 const MAX_WATCHED_DECISIONS = 25;
+const MAX_PREVIEW_TEXT = 2000;
 // Sample pages made before Ripple recorded which project a sample belongs to.
 const SAMPLE_TITLE = /\(Ripple sample /;
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
@@ -81,18 +82,18 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     return issues.filter((issue) => sample.issueKeys.includes(issue.key) || flagged.includes(issue.key));
   }
 
-  async function search(jql) {
+  async function search(jql, find = api.searchIssues) {
     const found = new Map();
     const add = (issues, extra) => {
       for (const issue of issues) found.set(issue.key, { ...found.get(issue.key), ...issue, ...extra });
     };
-    add(await api.searchIssues(jql.open));
+    add(await find(jql.open));
     // Both need something a site may not have: code reports, or development data.
     const extras = [[jql.code, {}], [jql.shipped, { shipped: true }]];
     for (const [query, extra] of extras) {
       if (!query) continue;
       try {
-        add(await api.searchIssues(query), extra);
+        add(await find(query), extra);
       } catch (error) {
         log(`Skipped a candidate search: ${error.message}`);
       }
@@ -389,6 +390,26 @@ export function createService({ api, store, demoPages = [], now = () => new Date
   }
 
   /**
+   * The tickets that changing a decision would reach, before anyone changes it.
+   * Searches as the person asking and writes nothing.
+   */
+  async function preview({ before, after }) {
+    const [was, willBe] = [before, after].map((text) => String(text ?? '').trim());
+    if (!was) throw new Error('Write the decision as it is today.');
+    if (was.length > MAX_PREVIEW_TEXT || willBe.length > MAX_PREVIEW_TEXT) throw new Error('That is too long for one decision.');
+    const [diff] = diffDecisions([{ id: 'preview', text: was }], willBe ? [{ id: 'preview', text: willBe }] : []);
+    if (!diff) return { changed: false, impacts: [] };
+
+    const jql = candidateQueries(diff);
+    const issues = jql ? await search(jql, (query) => api.userSearchIssues(query)) : [];
+    const byKey = new Map(issues.map((issue) => [issue.key, issue]));
+    const impacts = rankImpacts(diff, issues, null, 15).map(({ key, summary, level, evidence }) => ({
+      key, summary, level, evidence, ...judge(diff, byKey.get(key).properties?.['ripple-code']),
+    }));
+    return { changed: true, impacts };
+  }
+
+  /**
    * For recording a demo more than once: puts a changed decision back to its old
    * wording, and removes what Ripple wrote about the change. Demo pages only.
    */
@@ -432,5 +453,5 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     await store.saveImpacted(pageId, decisionId, []);
   }
 
-  return { analyzePage, checkIssue, listForViewer, bannerFor, decide, followUp, reset };
+  return { analyzePage, checkIssue, listForViewer, bannerFor, decide, followUp, preview, reset };
 }

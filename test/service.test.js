@@ -780,3 +780,62 @@ test('the follow-up is still linked from the ticket after the decision is reword
   const [seen] = await service.listForViewer();
   assert.equal(seen.impacts[0].followUp, 'OB-91');
 });
+
+/** A Jira with three tickets, and nothing that can be written to. */
+function thinking() {
+  const queries = [];
+  const found = [
+    { key: 'PAY-1', fields: { summary: 'Build gRPC endpoints for the payments API' } },
+    {
+      key: 'PAY-2',
+      fields: { summary: 'Send refund status to merchants', status: { statusCategory: { key: 'done' } } },
+      properties: {
+        'ripple-code': {
+          stage: 'live', environment: 'Production', uses: ['grpc'],
+          touches: [{ name: 'payments-api', uses: ['grpc'], about: ['payments', 'api'], calls: [], files: ['status.js'], words: [] }],
+        },
+      },
+    },
+    { key: 'PAY-3', fields: { summary: 'Plan the team offsite agenda' } },
+  ];
+  const api = {
+    userSearchIssues: async (jql) => {
+      queries.push(jql);
+      return found;
+    },
+  };
+  return { service: createService({ api, store: {}, log: () => {} }), queries };
+}
+
+test('a decision can be tried out to see which tickets changing it would reach', async () => {
+  const { service } = thinking();
+  const result = await service.preview({ before: 'Use gRPC for the payments API', after: 'Use GraphQL for the payments API' });
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.impacts.map((i) => [i.key, i.decision.action]).sort(), [['PAY-1', 'Read the ticket'], ['PAY-2', 'Plan a migration']]);
+});
+
+test('a ticket that two searches find is listed once', async () => {
+  const { service, queries } = thinking();
+  const result = await service.preview({ before: 'Use gRPC for the payments API', after: 'Use GraphQL for the payments API' });
+  assert.ok(queries.length > 1);
+  assert.equal(result.impacts.length, 2);
+});
+
+test('a rewording that decides the same thing would break nothing', async () => {
+  const { service, queries } = thinking();
+  assert.deepEqual(await service.preview({ before: 'Use gRPC for the payments API', after: 'use gRPC for the payments API.' }), { changed: false, impacts: [] });
+  assert.equal(queries.length, 0);
+});
+
+test('dropping a decision altogether can be tried out too', async () => {
+  const { service } = thinking();
+  const result = await service.preview({ before: 'Use gRPC for the payments API', after: '' });
+  assert.equal(result.changed, true);
+});
+
+test('a preview needs a decision to start from, of a sensible length', async () => {
+  const { service } = thinking();
+  await assert.rejects(service.preview({ before: '   ', after: 'Use GraphQL' }), /decision as it is today/);
+  await assert.rejects(service.preview({ before: undefined, after: 'Use GraphQL' }), /decision as it is today/);
+  await assert.rejects(service.preview({ before: 'x'.repeat(2001), after: 'y' }), /too long/);
+});

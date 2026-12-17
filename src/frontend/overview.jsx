@@ -4,6 +4,7 @@ import { countsOf } from '../core/view.js';
 import { Hero } from './Hero.jsx';
 import { ImpactList, useChanges } from './ImpactList.jsx';
 import { SampleData } from './SampleData.jsx';
+import { WhatIf } from './WhatIf.jsx';
 
 const tile = (background) => xcss({
   backgroundColor: background,
@@ -47,6 +48,7 @@ function Overview() {
       <Hero changes={actions.changes} />
       {actions.changes?.length > 0 && <Counters counts={countsOf(actions.changes)} />}
       <SampleData onChanged={() => setRefresh((n) => n + 1)} />
+      <WhatIf />
       <ImpactList actions={actions} />
     </Stack>
   );
