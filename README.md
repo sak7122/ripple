@@ -117,6 +117,13 @@ Verified on a Cloud demo site (versions 2.2.0 to 2.4.0, 5 December 2026):
 Verified in development (16 December 2026): an external MCP client (Claude) listed the change and its
 confirmed impact through `rovo:mcp`.
 
+Verified in production (17 December 2026), with the Teamwork Graph scopes installed and MCP tools turned on by the
+site admin, from an external MCP client (Claude) through `rovo:mcp`, on the sample data:
+
+- Listing changed decisions returned the change with its confirmed issue and its open issue, and not the unrelated one
+- Analyzing the decision page by ID returned the same two issues with the same review states
+- Listing by the confirmed issue's key added its blast radius: no code linked yet, and the issue it blocks
+
 Verified in development (16 December 2026, versions 3.0.0 and 3.1.0):
 
 - One installation serves Jira and Confluence, and Rovo lists one Ripple agent in each
@@ -165,12 +172,11 @@ by Bitbucket Pipelines:
   leave unset in production): it put the changed decision back without being detected as a change, cleared the flags on
   all six issues and deleted the comment posted during the take, and the same edit was detected again afterwards
 
-Not yet verified: goals with real data, `rovo:mcp` after
-the Teamwork Graph scopes were added, and behaviour for a second user with restricted access.
+Not yet verified: goals with real data, and behaviour for a second user with restricted access.
 
 ## Production
 
-1. `npm test` (112 tests) and `forge lint -e production`.
+1. `npm test` (142 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same
