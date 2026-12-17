@@ -124,6 +124,7 @@ function TicketCard({ change, impact, actions }) {
           <Text>{impact.summary}</Text>
           {stage ? <Lozenge appearance={stage.appearance} isBold>{stage.label}</Lozenge> : <Lozenge>no code linked</Lozenge>}
           <Lozenge appearance={impact.level === 'likely' ? 'removed' : 'inprogress'}>{impact.level}</Lozenge>
+          {impact.late && <Lozenge appearance="new">new since the change</Lozenge>}
         </Inline>
         <Button appearance="subtle" spacing="compact" onClick={() => setOpen(!open)}>
           {open ? 'Hide why' : 'Why flagged?'}

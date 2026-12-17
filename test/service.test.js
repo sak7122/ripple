@@ -542,3 +542,136 @@ test('a resolved ticket drops out of the banner', async () => {
   const banner = await service.bannerFor('99');
   assert.deepEqual(banner.tickets.map((t) => t.key), ['PAY-2']);
 });
+
+/** REST became gRPC on a real page, flagging one ticket. Then more work turns up in Jira. */
+async function watching({ sample, title = 'Payments design' } = {}) {
+  const versions = { 1: 'Use REST for the payments API', 2: 'Use gRPC for the payments API' };
+  const state = { current: 2, status: 'current' };
+  const issues = new Map();
+  const properties = new Map();
+  const add = (key, summary, { created = '2026-12-18T10:00:00.000Z', project = 'PAY', status = 'new', extra = {} } = {}) =>
+    issues.set(key, {
+      key,
+      fields: { summary, created, project: { key: project }, status: { statusCategory: { key: status } } },
+      properties: extra,
+    });
+  add('PAY-1', 'Build REST endpoints for the payments API', { created: '2026-12-10T10:00:00.000Z' });
+  const page = (v = state.current) => ({ title, status: state.status, version: v, url: 'https://x/wiki/pages/99', doc: doc(versions[v]) });
+  const write = async (key, entries) => properties.set(key, structuredClone(entries));
+  const api = {
+    getPage: async (id, version) => page(version),
+    userPage: async (id, version) => page(version),
+    searchIssues: async (jql) => (jql.includes('rippleUses') || jql.includes('development') ? [] : [...issues.values()]),
+    taggedIssues: async () => [...properties].filter(([, e]) => e.length).map(([key]) => key),
+    flaggedEntries: async () => structuredClone([...properties.values()].flat()),
+    appIssue: async (key) => {
+      const issue = issues.get(key);
+      return issue ? { ...issue, properties: { ...issue.properties, ripple: { entries: structuredClone(properties.get(key) ?? []) } } } : null;
+    },
+    readImpacts: async (key) => structuredClone(properties.get(key) ?? []),
+    writeImpacts: write,
+    userWriteImpacts: write,
+    userImpactedIssues: async () => [...properties].map(([key, entries]) => ({ id: '1', key, summary: issues.get(key).fields.summary, issueStatus: '', entries: structuredClone(entries) })),
+  };
+  const snapshots = new Map();
+  const impacted = new Map();
+  const store = {
+    getSnapshot: async (id) => snapshots.get(id),
+    saveSnapshot: async (id, s) => snapshots.set(id, s),
+    getImpacted: async (p, d) => impacted.get(`${p}:${d}`),
+    saveImpacted: async (p, d, keys) => impacted.set(`${p}:${d}`, keys),
+    getSample: async () => sample,
+  };
+  const service = createService({ api, store, now: () => '2026-12-17T10:00:00.000Z' });
+  await service.analyzePage('99');
+  const edit = async (text) => {
+    state.current += 1;
+    versions[state.current] = text;
+    await service.analyzePage('99');
+  };
+  return { service, state, versions, properties, add, edit };
+}
+
+test('a ticket created after the decision changed is flagged if it follows the old one', async () => {
+  const { service, add } = await watching();
+  add('PAY-7', 'Add a REST endpoint for invoices to the payments API');
+  assert.deepEqual(await service.checkIssue('PAY-7'), ['PAY-7']);
+  const [change, ...rest] = await service.listForViewer();
+  assert.equal(rest.length, 0);
+  assert.equal(change.before, 'Use REST for the payments API');
+  assert.deepEqual(change.impacts.map((i) => [i.key, i.status, i.late === true]).sort(), [['PAY-1', 'open', false], ['PAY-7', 'open', true]]);
+});
+
+test('a new ticket that does not follow the old decision is left alone', async () => {
+  const { service, add, properties } = await watching();
+  add('PAY-7', 'Plan the team offsite agenda');
+  assert.deepEqual(await service.checkIssue('PAY-7'), []);
+  assert.equal(properties.has('PAY-7'), false);
+});
+
+test('a ticket already judged for that decision is not flagged again', async () => {
+  const { service, properties } = await watching();
+  properties.get('PAY-1')[0].status = 'dismissed';
+  assert.deepEqual(await service.checkIssue('PAY-1'), []);
+  assert.equal(properties.get('PAY-1')[0].status, 'dismissed');
+});
+
+test('tickets Ripple made itself are not flagged as new work', async () => {
+  const { service, add } = await watching();
+  add('PAY-7', 'Add a REST endpoint for invoices to the payments API', { extra: { 'ripple-own': { kind: 'sample' } } });
+  assert.deepEqual(await service.checkIssue('PAY-7'), []);
+});
+
+test('a decision whose page is in the trash flags nothing new', async () => {
+  const { service, add, state } = await watching();
+  state.status = 'trashed';
+  add('PAY-7', 'Add a REST endpoint for invoices to the payments API');
+  assert.deepEqual(await service.checkIssue('PAY-7'), []);
+});
+
+test('a decision that has moved on since the flags were recorded is left to the page check', async () => {
+  const { service, add, state, versions } = await watching();
+  state.current = 3;
+  versions[3] = 'Use GraphQL for the payments API';
+  add('PAY-7', 'Add a REST endpoint for invoices to the payments API');
+  assert.deepEqual(await service.checkIssue('PAY-7'), []);
+});
+
+test('an issue that is gone, or a key that is not one, flags nothing', async () => {
+  const { service } = await watching();
+  assert.deepEqual(await service.checkIssue('PAY-404'), []);
+  assert.deepEqual(await service.checkIssue('PAY-1 OR 1=1'), []);
+  assert.deepEqual(await service.checkIssue(undefined), []);
+});
+
+test('a sample decision catches new tickets in its own project', async () => {
+  const { service, add } = await watching({ sample: { projectKey: 'PAY', issueKeys: ['PAY-1'] } });
+  add('PAY-7', 'Add a REST endpoint for invoices to the payments API');
+  assert.deepEqual(await service.checkIssue('PAY-7'), ['PAY-7']);
+});
+
+test('a sample decision never flags work in another project', async () => {
+  const { service, add } = await watching({ sample: { projectKey: 'PAY', issueKeys: ['PAY-1'] } });
+  add('SHOP-7', 'Add a REST endpoint for invoices to the payments API', { project: 'SHOP' });
+  assert.deepEqual(await service.checkIssue('SHOP-7'), []);
+});
+
+test('a sample decision never flags work that existed before it changed', async () => {
+  const { service, add } = await watching({ sample: { projectKey: 'PAY', issueKeys: ['PAY-1'] } });
+  add('PAY-7', 'Add a REST endpoint for invoices to the payments API', { created: '2026-12-01T10:00:00.000Z' });
+  assert.deepEqual(await service.checkIssue('PAY-7'), []);
+});
+
+test('a sample decision recorded before Ripple kept its project flags nothing new', async () => {
+  const { service, add } = await watching({ title: 'Payments API design (Ripple sample 2026-12-16 21:40)' });
+  add('PAY-7', 'Add a REST endpoint for invoices to the payments API');
+  assert.deepEqual(await service.checkIssue('PAY-7'), []);
+});
+
+test('a ticket caught later stays flagged when the sample decision is reworded', async () => {
+  const { service, add, edit } = await watching({ sample: { projectKey: 'PAY', issueKeys: ['PAY-1'] } });
+  add('PAY-7', 'Add a REST endpoint for invoices to the payments API');
+  await service.checkIssue('PAY-7');
+  await edit('Use gRPC for the public payments API');
+  assert.deepEqual(statuses(await service.listForViewer()), ['PAY-1 open', 'PAY-7 open']);
+});

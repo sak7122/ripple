@@ -8,6 +8,8 @@ const MAX_LISTED = 100;
 const PROPERTY = 'ripple';
 const PAGE_FIELD = 'ripplePage';
 const CODE_PROPERTY = 'ripple-code';
+// Marks issues Ripple made itself, which are never flagged as new work.
+const OWN_PROPERTY = 'ripple-own';
 
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
@@ -96,6 +98,24 @@ export const atlassian = {
   async taggedIssues(pageId) {
     const issues = await search(api.asApp(), { jql: pageClause(pageId), fields: ['summary'] }, MAX_CANDIDATES);
     return issues.map((issue) => issue.key);
+  },
+
+  /** Every recorded flag on the site, newest issues first: how Ripple knows which decisions to watch. */
+  async flaggedEntries() {
+    const jql = `${pageClause()} ORDER BY updated DESC`;
+    const issues = await search(api.asApp(), { jql, fields: ['summary'], properties: [PROPERTY] }, MAX_LISTED);
+    return issues.flatMap((issue) => issue.properties?.[PROPERTY]?.entries ?? []);
+  },
+
+  /** One issue with what matching needs, or null if there is no such issue. */
+  async appIssue(issueKey) {
+    const fields = [...FIELDS, 'project', 'created'].join(',');
+    const properties = [PROPERTY, CODE_PROPERTY, OWN_PROPERTY].join(',');
+    const response = await api
+      .asApp()
+      .requestJira(route`/rest/api/3/issue/${issueKey}?fields=${fields}&properties=${properties}`);
+    if (response.status === 404) return null;
+    return json(response, `Reading ${issueKey}`);
   },
 
   async readImpacts(issueKey) {
@@ -222,12 +242,13 @@ export const atlassian = {
     return type.id;
   },
 
-  async createUserIssue(projectKey, issueTypeId, summary, description) {
+  async createUserIssue(projectKey, issueTypeId, summary, description, kind = 'sample') {
     const response = await api.asUser().requestJira(route`/rest/api/3/issue`, {
       method: 'POST',
       headers: JSON_HEADERS,
       body: JSON.stringify({
         fields: { project: { key: projectKey }, issuetype: { id: issueTypeId }, summary, description },
+        properties: [{ key: OWN_PROPERTY, value: { kind } }],
       }),
     });
     return (await json(response, `Creating an issue in ${projectKey}`)).key;

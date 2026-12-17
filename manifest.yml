@@ -23,6 +23,14 @@ modules:
       function: page-updated
       events:
         - avi:confluence:updated:page
+    # Work that turns up after a decision changed is checked against it.
+    - key: issue-changed-trigger
+      function: issue-changed
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
 
   # Lets JQL find the issues Ripple has marked (see src/atlassian.js).
   jira:entityProperty:
@@ -171,6 +179,8 @@ modules:
       handler: index.handler
     - key: page-updated
       handler: index.onPageUpdated
+    - key: issue-changed
+      handler: index.onIssueChanged
     - key: list-impacts
       handler: index.listImpactsAction
     - key: analyze-page

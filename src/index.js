@@ -2,6 +2,7 @@ import forge from '@forge/api';
 import Resolver from '@forge/resolver';
 import { atlassian } from './atlassian.js';
 import { blastForIssue, createBlastRadius } from './core/blast.js';
+import { worthChecking } from './core/events.js';
 import { createIngest } from './core/ingest.js';
 import { pullsFromJira } from './core/reach.js';
 import { createSample } from './sample.js';
@@ -46,7 +47,13 @@ resolver.define('changeSample', (req) => {
 export const handler = resolver.getDefinitions();
 
 export const onCodeReport = (request) =>
-  createIngest({ token: process.env.RIPPLE_INGEST_TOKEN, api: atlassian })(request);
+  createIngest({ token: process.env.RIPPLE_INGEST_TOKEN, api: atlassian, check: (key) => service.checkIssue(key) })(request);
+
+export async function onIssueChanged(event) {
+  if (!event.issue?.key || !worthChecking(event)) return;
+  const flagged = await service.checkIssue(event.issue.key);
+  if (flagged.length) console.log(`${event.issue.key}: flagged against a decision that had already changed`);
+}
 
 export async function onPageUpdated(event) {
   if (event.content?.type !== 'page') return;

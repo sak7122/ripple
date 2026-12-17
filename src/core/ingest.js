@@ -32,7 +32,7 @@ function parse(body) {
  * Handles a code report from a CI pipeline. Answers with the key of one of the
  * static responses declared in manifest.yml, so nothing can be read out through it.
  */
-export function createIngest({ token, api, log = console.log }) {
+export function createIngest({ token, api, check = async () => {}, log = console.log }) {
   return async function ingest(request) {
     if (!authorised(request, token)) return { outputKey: 'forbidden' };
     if (request.method !== 'POST') return { outputKey: 'bad' };
@@ -45,6 +45,12 @@ export function createIngest({ token, api, log = console.log }) {
       if (!found) continue;
       await api.writeCode(key, mergeContext(code, report.context));
       written++;
+      // The code may be the first sign that this work follows an old decision.
+      try {
+        await check(key);
+      } catch (error) {
+        log(`Could not check ${key} against changed decisions: ${error.message}`);
+      }
     }
     log(`Code report: ${written} of ${report.issues.length} issue(s) updated`);
     return { outputKey: 'ok' };

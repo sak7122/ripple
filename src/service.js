@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
 import { diffDecisions, extractDecisions, onlyAdds, withDecisionFrom } from './core/decisions.js';
 import { codeLink } from './core/code.js';
-import { candidateQueries, rankImpacts } from './core/matcher.js';
+import { candidateQueries, rankImpacts, scoreIssue } from './core/matcher.js';
 import { decide as decideAction } from './core/verdict.js';
 
 const MAX_ENTRIES_PER_ISSUE = 10;
+const MAX_WATCHED_DECISIONS = 25;
+// Sample pages made before Ripple recorded which project a sample belongs to.
+const SAMPLE_TITLE = /\(Ripple sample /;
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
 
 // What a person can do to a flag, by the state it is in. Anything else changes nothing.
@@ -51,6 +54,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
         version: page.version,
         mark: fingerprint(diff.after),
         detectedAt: now(),
+        ...(sample && { sampleProject: sample.projectKey }),
       };
       const impacts = await record(change, diff, sample, textAt);
       recorded.push({ ...change, impacts });
@@ -66,13 +70,14 @@ export function createService({ api, store, demoPages = [], now = () => new Date
    * affect the issues the sample button made, never real work on the site. The
    * project clause keeps those issues within the search limit on a busy site.
    */
-  async function candidates(diff, sample) {
+  async function candidates(diff, sample, flagged = []) {
     const jql = candidateQueries(diff);
     if (!jql) return [];
     if (!sample) return search(jql);
     if (!sample.issueKeys.length) return [];
     const issues = await api.searchIssues(`project = "${sample.projectKey}" AND ${jql.open}`);
-    return issues.filter((issue) => sample.issueKeys.includes(issue.key));
+    // Tickets made later and flagged as new work belong to the sample too.
+    return issues.filter((issue) => sample.issueKeys.includes(issue.key) || flagged.includes(issue.key));
   }
 
   async function search(jql) {
@@ -116,7 +121,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     const existing = new Map();
     for (const key of new Set(previous)) existing.set(key, await api.readImpacts(key));
 
-    const impactsOf = async (d) => new Map(rankImpacts(d, await candidates(d, sample), pageId).map((i) => [i.key, i]));
+    const impactsOf = async (d) => new Map(rankImpacts(d, await candidates(d, sample, previous), pageId).map((i) => [i.key, i]));
     const latest = await impactsOf(diff);
     const earlier = new Map();
     for (const entries of existing.values()) {
@@ -170,6 +175,64 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     return [...found.values()].map(({ impact }) => impact).sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
   }
 
+  /**
+   * Compares one new or edited issue with the decisions that have already changed,
+   * so work that turns up later is flagged too. Returns the key if it was flagged.
+   */
+  async function checkIssue(issueKey) {
+    if (!ISSUE_KEY.test(issueKey ?? '')) return [];
+    const issue = await api.appIssue(issueKey);
+    if (!issue || issue.properties?.['ripple-own']) return [];
+    const judged = new Set((issue.properties?.ripple?.entries ?? []).map((e) => `${e.pageId}:${e.decisionId}`));
+
+    const decisions = new Map();
+    for (const entry of await api.flaggedEntries()) {
+      const id = `${entry.pageId}:${entry.decisionId}`;
+      if (judged.has(id)) continue;
+      if (!decisions.has(id)) decisions.set(id, { latest: entry, bases: new Set() });
+      const known = decisions.get(id);
+      if (entry.version > known.latest.version) known.latest = entry;
+      known.bases.add(entry.baseVersion);
+    }
+
+    const flags = [];
+    for (const { latest, bases } of [...decisions.values()].slice(0, MAX_WATCHED_DECISIONS)) {
+      const { changeId, pageId, decisionId, version, mark, detectedAt, sampleProject } = latest;
+      if (sampleProject) {
+        const created = Date.parse(issue.fields?.created);
+        if (issue.fields?.project?.key !== sampleProject || !(created > Date.parse(detectedAt))) continue;
+      }
+      const page = await api.getPage(pageId).catch(() => null);
+      if (!page || page.status === 'trashed' || (!sampleProject && SAMPLE_TITLE.test(page.title))) continue;
+      const after = extractDecisions(page.doc).find((d) => d.id === decisionId)?.text ?? '';
+      if (fingerprint(after) !== mark) continue;
+
+      const textAt = decisionReader(pageId);
+      for (const baseVersion of [...bases].sort((a, b) => b - a)) {
+        const before = await textAt(baseVersion, decisionId);
+        if (!before) continue;
+        const [diff] = diffDecisions([{ id: decisionId, text: before }], after ? [{ id: decisionId, text: after }] : []);
+        const impact = diff && scoreIssue(diff, issue, pageId);
+        if (!impact) continue;
+        const { level, score, evidence } = impact;
+        flags.push({
+          changeId, pageId, decisionId, baseVersion, version, mark, detectedAt,
+          ...(sampleProject && { sampleProject }),
+          level, score, evidence, status: 'open', late: true,
+        });
+        break;
+      }
+    }
+    if (!flags.length) return [];
+
+    // Read again: a page check or a person may have written while this was running.
+    const current = await api.readImpacts(issueKey);
+    const fresh = flags.filter((f) => !current.some((e) => e.pageId === f.pageId && e.decisionId === f.decisionId));
+    if (!fresh.length) return [];
+    await api.writeImpacts(issueKey, [...fresh, ...current].slice(0, MAX_ENTRIES_PER_ISSUE));
+    return [issueKey];
+  }
+
   /** A person's verdict stands while the decision only gains detail. Anything more asks again. */
   async function verdictToKeep(old, baseVersion, diff, textAt) {
     if (!old || old.status === 'open' || old.baseVersion !== baseVersion || !diff.after) return 'open';
@@ -217,6 +280,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
           key: issue.key, id: issue.id, summary: issue.summary, issueStatus: issue.issueStatus, level, score, evidence,
           status: closed ? 'resolved' : entry.status,
           ...(closed && { closed }),
+          ...(entry.late && { late: true }),
           context: issue.code,
         });
       }
@@ -340,5 +404,5 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     await store.saveImpacted(pageId, decisionId, []);
   }
 
-  return { analyzePage, listForViewer, bannerFor, decide, reset };
+  return { analyzePage, checkIssue, listForViewer, bannerFor, decide, reset };
 }

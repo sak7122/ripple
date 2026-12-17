@@ -154,3 +154,28 @@ test('a deployment is compared with the previous deployment to the same place', 
   assert.equal(defaultBase('main'), 'HEAD~1');
   assert.equal(defaultBase('OB-9-speed-up-checkout'), 'origin/main');
 });
+
+test('each issue a report was saved to is checked against changed decisions', async () => {
+  const checked = [];
+  const api = {
+    readCode: async (key) => (key === 'OB-404' ? { found: false } : { found: true }),
+    writeCode: async () => {},
+  };
+  const ingest = createIngest({ token: 's3cret', api, log: () => {}, check: async (key) => checked.push(key) });
+  const body = JSON.stringify({
+    issues: ['OB-1', 'OB-404'], stage: 'review', files: [], map: { components: {} },
+  });
+  const answer = await ingest({ method: 'POST', headers: { Authorization: ['Bearer s3cret'] }, body });
+  assert.equal(answer.outputKey, 'ok');
+  assert.deepEqual(checked, ['OB-1']);
+});
+
+test('a check that fails does not lose the report', async () => {
+  const written = [];
+  const api = { readCode: async () => ({ found: true }), writeCode: async (key) => written.push(key) };
+  const ingest = createIngest({ token: 's3cret', api, log: () => {}, check: async () => { throw new Error('search down'); } });
+  const body = JSON.stringify({ issues: ['OB-1', 'OB-2'], stage: 'review', files: [], map: { components: {} } });
+  const answer = await ingest({ method: 'POST', headers: { Authorization: ['Bearer s3cret'] }, body });
+  assert.equal(answer.outputKey, 'ok');
+  assert.deepEqual(written, ['OB-1', 'OB-2']);
+});
