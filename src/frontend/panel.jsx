@@ -1,5 +1,5 @@
 import React from 'react';
 import ForgeReconciler from '@forge/react';
-import { ImpactList } from './ImpactList.jsx';
+import { IssueImpacts } from './ImpactList.jsx';
 
-ForgeReconciler.render(<ImpactList showIssue={false} />);
+ForgeReconciler.render(<IssueImpacts />);

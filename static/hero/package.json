@@ -1,0 +1,12 @@
+{
+  "name": "ripple-hero",
+  "private": true,
+  "description": "The animation at the top of the Ripple page. Run `npm run build` after changing anything in src/.",
+  "scripts": {
+    "build": "esbuild src/hero.js --bundle --minify --format=iife --target=es2020 --loader:.mp3=base64 --outfile=build/app.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "three": "0.128.0"
+  }
+}

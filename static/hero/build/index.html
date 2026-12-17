@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ripple</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl" role="img" aria-label="A drop of water falls into a lake and its ripple spreads to the tickets a changed decision affects"></canvas>
+  <div id="vignette"></div><div id="flash"></div><div id="bar"></div>
+  <div id="nogl" hidden>The animation needs WebGL. Everything else on this page works without it.</div>
+  <section class="copy" id="c0"><h2>One decision changed.</h2><p>A line on a Confluence page. Nobody got a ticket for it.</p></section>
+  <section class="copy" id="c1"><h2>It doesn’t stay on the page.</h2><p>Someone may already be building on the old answer.</p></section>
+  <section class="copy" id="c2"><h2>See how far it got.</h2><p id="outcome">The further out a ticket is, the harder it is to undo.</p></section>
+  <div id="labels"></div>
+  <div id="hud"><button type="button" id="sound" aria-pressed="false">Sound off</button><button type="button" id="again">Replay</button></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

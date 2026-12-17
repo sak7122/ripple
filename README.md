@@ -90,6 +90,10 @@ The manifest's `compatibility` block makes this one installation shared by Jira 
 admin installs Ripple once from its install link and connects Confluence. Rovo then lists one Ripple
 agent instead of two. The required app can only be changed while the app has no installations.
 
+The animation at the top of the Ripple page is a static page in `static/hero/build`, committed so that a
+deploy needs no extra step. After changing anything in `static/hero/src`, rebuild it with `npm install` and
+`npm run build` in `static/hero`. Everything it loads is bundled, so it makes no external requests.
+
 Ripple requests read-only Teamwork Graph scopes, so installing it takes an organisation admin.
 
 Moving an existing development install to this: run `forge install list`, uninstall the Confluence
@@ -176,7 +180,7 @@ Not yet verified: goals with real data, and behaviour for a second user with res
 
 ## Production
 
-1. `npm test` (142 tests) and `forge lint -e production`.
+1. `npm test` (158 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same

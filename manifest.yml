@@ -185,6 +185,9 @@ resources:
     path: src/frontend/overview.jsx
   - key: banner
     path: src/frontend/banner.jsx
+  # The animation at the top of the Ripple page. Built from static/hero/src.
+  - key: hero
+    path: static/hero/build
 
 permissions:
   scopes:
