@@ -6,45 +6,88 @@ const PROJECT_KEY = /^[A-Z][A-Z0-9_]*$/;
 const PAGE_ID = /^\d+$/;
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
 
+/**
+ * A common incident at scale: a company keeps European customers' personal data in a
+ * US region, a transfer ruling lands, and the data has to move. Changing the decision
+ * takes one word. The work that already follows it is spread over several teams.
+ */
 export const SAMPLE = {
-  title: 'Payments API design',
-  before: 'Use REST for the payments API',
-  after: 'Use gRPC for the payments API',
-  // The first two follow the old decision. The third is unrelated and should
-  // be left alone. The last does not mention the decision either, but waits
-  // for the first, so it shows up in that issue's blast radius.
+  title: 'EU customer data residency',
+  intro: [
+    'Personal data of our European customers is covered by GDPR. In 2023 Meta was fined 1.2 billion euros for moving this kind of data to the United States.',
+    'Every team that stores, copies or reads EU customer data builds against the decision below.',
+  ],
+  before: 'Store EU customer data in AWS Virginia',
+  after: 'Store EU customer data in AWS Frankfurt',
+  // A word that every issue Ripple should flag contains, to tell when Jira search has caught up.
+  indexedBy: 'customer',
   issues: [
     {
-      summary: 'Build REST endpoints for the payments API',
-      text: 'Add REST endpoints for refunds and captures in the payments API, as agreed on the design page.',
+      summary: 'Save new EU customer signups to AWS Virginia',
+      text: 'The new signup form writes name, email and address of every EU customer to the main database in AWS Virginia, as agreed on the decision page.',
       linked: true,
-      code: { stage: 'review', file: 'sample/payments-api/refunds.js' },
+      flagged: true,
+      code: { stage: 'review', file: 'sample/signup/save-profile.js', words: ['signup', 'profile'] },
     },
     {
-      summary: 'Send refund status to merchants from the payments API',
-      text: 'Merchants poll a REST endpoint in the payments API to see whether a refund has gone through.',
-      code: { stage: 'live', environment: 'Production', file: 'sample/payments-api/status.js' },
+      summary: 'Nightly backup of EU customer data',
+      text: 'Copies all 4.2 million EU customer records to an S3 bucket in AWS Virginia at 02:00 every night.',
+      flagged: true,
+      code: { stage: 'live', environment: 'Production', file: 'sample/backups/nightly.js', words: ['backup'] },
     },
     {
-      summary: 'Plan the team offsite agenda',
-      text: 'Draft the agenda and book a room for the offsite.',
+      summary: 'Store EU customer invoices for the new billing service',
+      text: 'Invoices carry the name and home address of the customer. The billing service keeps them in AWS Virginia. Release is planned for Friday.',
+      flagged: true,
+      code: { stage: 'deployed', environment: 'Staging', file: 'sample/billing/invoices.js', words: ['invoice'] },
     },
     {
-      summary: 'Announce refunds to launch partners',
-      text: 'Email the launch partners once refunds are ready.',
+      summary: 'Send EU customer activity to the analytics warehouse',
+      text: 'Hourly export of EU customer activity to our data warehouse in AWS Virginia, for the growth dashboards.',
+      flagged: true,
+      code: { stage: 'merged', file: 'sample/analytics/export.js', words: ['export', 'activity'] },
+    },
+    // Never names the region. Only its code gives it away: it reads from the database that moves.
+    {
+      summary: 'Show order history in the support dashboard',
+      text: 'Support agents should see the past orders of an EU customer as soon as they open a chat.',
+      flagged: true,
+      code: { stage: 'live', environment: 'Production', file: 'sample/support/order-history.js', words: ['customer', 'order'] },
+    },
+    // No code at all. A promise about to be made in writing.
+    {
+      summary: 'Answer the security questionnaire from our largest bank customer',
+      text: 'Question 14 asks where we store EU customer data. Draft answer: AWS Virginia. Due back to the bank on Monday.',
+      flagged: true,
+    },
+    // Says nothing about the decision, but cannot ship until the first issue does.
+    {
+      summary: 'Launch in Germany on 15 January',
+      text: 'Press release, paid campaign and onboarding emails. Starts as soon as signup is ready.',
       blockedBy: 0,
+    },
+    // Names the old region and has nothing to do with personal data. A keyword search would flag it.
+    {
+      summary: 'Move product photos to a CDN in Virginia',
+      text: 'Product photos load slowly for shoppers on the US east coast.',
     },
   ],
 };
 
 // What a pipeline would have reported for an issue's code, made up for the sample and named so.
+const stored = (path) => ({ paths: [path], uses: ['virginia'], about: ['eu', 'customer', 'data'] });
 const SAMPLE_MAP = {
   components: {
-    'payments-api (sample)': { paths: ['sample/payments-api/'], uses: ['rest'], about: ['payments', 'api'] },
+    'signup-service (sample)': stored('sample/signup/'),
+    'backup-job (sample)': stored('sample/backups/'),
+    'billing-service (sample)': stored('sample/billing/'),
+    'analytics-export (sample)': stored('sample/analytics/'),
+    'customer-db (sample)': stored('sample/customer-db/'),
+    'support-dashboard (sample)': { paths: ['sample/support/'], uses: [], about: ['support'], calls: ['customer-db (sample)'] },
   },
 };
-const sampleCode = ({ stage, environment = '', file }) =>
-  contextFromReport({ repo: 'Ripple sample data', stage, environment, map: SAMPLE_MAP, files: [{ path: file, words: ['refund'] }] });
+const sampleCode = ({ stage, environment = '', file, words }) =>
+  contextFromReport({ repo: 'Ripple sample data', stage, environment, map: SAMPLE_MAP, files: [{ path: file, words }] });
 
 const paragraph = (content) => ({ type: 'paragraph', content });
 const text = (value, marks) => ({ type: 'text', text: value, ...(marks && { marks }) });
@@ -54,12 +97,14 @@ function pageDoc(decisionId, decision) {
     type: 'doc',
     version: 1,
     content: [
-      paragraph([text('Sample data from Ripple. The decision below is what the Jira issues were planned against.')]),
+      ...SAMPLE.intro.map((line) => paragraph([text(line)])),
+      { type: 'heading', attrs: { level: 2 }, content: [text('Decision')] },
       {
         type: 'decisionList',
         attrs: { localId: randomUUID() },
         content: [{ type: 'decisionItem', attrs: { localId: decisionId, state: 'DECIDED' }, content: [text(decision)] }],
       },
+      paragraph([text('Sample data from Ripple. The company, its tickets and their code are made up.', [{ type: 'em' }])]),
     ],
   };
 }
@@ -84,7 +129,7 @@ function withDecision(doc, decisionId, decision) {
 }
 
 /**
- * The sample data button: a decision page and four issues, made as the
+ * The sample data button: a decision page and the issues built on it, made as the
  * person who pressed it, then one edit of the decision. Only pages it made
  * itself can be edited this way.
  */
@@ -99,9 +144,15 @@ export function createSample({ api, store, service, now = () => new Date().toISO
     if (!PROJECT_KEY.test(projectKey ?? '')) throw new Error('Pick a Jira project');
 
     const decisionId = randomUUID();
-    // Confluence titles are unique within a space, so each run gets its own.
-    const title = `${SAMPLE.title} (Ripple sample ${now().slice(0, 16).replace('T', ' ')})`;
-    const page = await api.createUserPage(spaceId, title, pageDoc(decisionId, SAMPLE.before));
+    // Confluence titles are unique within a space, so a later run needs a title of its own.
+    let title = SAMPLE.title;
+    let page;
+    try {
+      page = await api.createUserPage(spaceId, title, pageDoc(decisionId, SAMPLE.before));
+    } catch {
+      title = `${SAMPLE.title} (Ripple sample ${now().slice(0, 19).replace('T', ' ')})`;
+      page = await api.createUserPage(spaceId, title, pageDoc(decisionId, SAMPLE.before));
+    }
     // Remembered before anything else, so this page can be cleaned up or retried.
     await store.saveSample(page.id, { title, decisionId, issueKeys: [], projectKey, createdAt: now() });
 
@@ -144,8 +195,8 @@ export function createSample({ api, store, service, now = () => new Date().toISO
     // would record the change with nothing found, so wait for them first.
     const keys = sample.issueKeys.filter((key) => ISSUE_KEY.test(key));
     if (keys.length) {
-      const found = await api.searchIssues(`issuekey in (${keys.join(', ')}) AND text ~ "payments"`);
-      if (found.length < 2) return { ready: false };
+      const found = await api.searchIssues(`issuekey in (${keys.join(', ')}) AND text ~ "${SAMPLE.indexedBy}"`);
+      if (found.length < SAMPLE.issues.filter((issue) => issue.flagged).length) return { ready: false };
     }
 
     const doc = withDecision(page.doc, sample.decisionId, SAMPLE.after);

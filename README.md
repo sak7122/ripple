@@ -66,10 +66,21 @@ commit messages. Ripple keeps a summary on the issue as the `ripple-code` proper
 The web trigger is static, so the app stays eligible for Runs on Atlassian.
 
 To see it work without writing your own decision, open the **Ripple** page in Confluence and press
-**Try with sample data**. It makes a decision page and four Jira issues as you, then **Change the decision**
-edits the page so Ripple flags the two issues that follow the old wording and leaves the unrelated one alone.
-The fourth is blocked by the first flagged issue, so it appears in that issue's blast radius. The two flagged
-issues come with sample code data, so they show *Hold the merge* and *Plan a migration* with no pipeline set up.
+**Try with sample data**. It builds a common incident at scale as you: a company stores European customers' data
+in AWS Virginia and has to move it to Frankfurt. You get a decision page and eight Jira issues. Press
+**Change the decision**, or edit the one word on the page yourself and publish. Ripple flags six issues:
+
+| Issue | Code (sample data, no pipeline needed) | What Ripple says |
+| --- | --- | --- |
+| Save new EU customer signups to AWS Virginia | open pull request | Hold the merge |
+| Nightly backup of EU customer data | in production | Plan a migration |
+| Store EU customer invoices for the new billing service | on staging | Do not promote |
+| Send EU customer activity to the analytics warehouse | merged | Plan a follow-up |
+| Show order history in the support dashboard (never names Virginia) | in production, reads from the database that moves | Add to the migration test plan |
+| Answer the security questionnaire from our largest bank customer | none | Read the ticket |
+
+It leaves *Move product photos to a CDN in Virginia* alone, which a keyword search would flag. *Launch in Germany
+on 15 January* is blocked by the signup issue, so it appears in that issue's blast radius.
 
 The Ripple Rovo agent and two actions (also exposed through `rovo:mcp`) answer questions about the same data.
 
@@ -195,7 +206,7 @@ Not yet verified: goals with real data, and behaviour for a second user with res
 
 ## Production
 
-1. `npm test` (205 tests) and `forge lint -e production`.
+1. `npm test` (210 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same

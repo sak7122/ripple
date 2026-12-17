@@ -6,7 +6,7 @@ import { createService } from '../src/service.js';
 
 /** Fake Confluence and Jira that keep what the sample button creates. */
 function setup() {
-  const state = { indexed: true, pages: new Map(), issues: new Map(), properties: new Map(), code: new Map(), edits: 0, searches: [], links: [], failLink: false, failCode: false };
+  const state = { indexed: true, pages: new Map(), issues: new Map(), properties: new Map(), code: new Map(), edits: 0, searches: [], links: [], failLink: false, failCode: false, indexedCount: Infinity };
   const page = (id, version) => {
     const versions = state.pages.get(id);
     if (!versions) return null;
@@ -25,6 +25,7 @@ function setup() {
     userSpaces: async () => [{ id: '7', key: 'S', name: 'Team' }],
     userProjects: async () => [{ key: 'PAY', name: 'Payments' }],
     createUserPage: async (spaceId, title, doc) => {
+      if ([...state.pages.values()].some((p) => p.title === title)) throw new Error('A page with this title already exists');
       const id = String(500 + state.pages.size);
       state.pages.set(id, { title, docs: [structuredClone(doc)] });
       return { id, url: `https://x/wiki/spaces/S/pages/${id}` };
@@ -48,7 +49,7 @@ function setup() {
     getPage: async (id, version) => page(id, version),
     userPage: async (id, version) => page(id, version),
     searchIssues: async (jql) => {
-      if (jql.startsWith('issuekey in')) return state.indexed ? [...state.issues].map(asSearchHit) : [];
+      if (jql.startsWith('issuekey in')) return state.indexed ? [...state.issues].slice(0, state.indexedCount).map(asSearchHit) : [];
       state.searches.push(jql);
       return [...state.issues].map(asSearchHit);
     },
@@ -70,22 +71,42 @@ function setup() {
 }
 
 /** An open issue that was already on the site and matches the sample decision. */
-function addBystander(state, key, protocol = 'REST') {
-  state.issues.set(key, { summary: `Add ${protocol} endpoint for payments API refunds`, status: { name: 'To Do' } });
+function addBystander(state, key, region = 'Virginia') {
+  state.issues.set(key, { summary: `Store EU customer data exports in AWS ${region}`, status: { name: 'To Do' } });
 }
 
-test('the sample flags the two issues that follow the old decision, and not the unrelated one', async () => {
+const FLAGGED = ['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4', 'PAY-5', 'PAY-6'];
+
+test('the sample flags the six issues that depend on where the data is kept, and nothing else', async () => {
   const { sample, state, page } = setup();
   const loaded = await sample.load({ spaceId: '7', projectKey: 'PAY' });
-  assert.deepEqual(loaded.issueKeys, ['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4']);
+  assert.deepEqual(loaded.issueKeys, [...FLAGGED, 'PAY-7', 'PAY-8']);
   assert.equal(extractDecisions(page(loaded.pageId).doc)[0].text, SAMPLE.before);
 
   const outcome = await sample.change({ pageId: loaded.pageId });
   assert.equal(outcome.ready, true);
-  assert.deepEqual(outcome.found, ['PAY-1', 'PAY-2']);
+  assert.deepEqual(outcome.found, FLAGGED);
   assert.equal(extractDecisions(page(loaded.pageId).doc)[0].text, SAMPLE.after);
   assert.equal(state.properties.get('PAY-1')[0].level, 'likely');
   assert.ok(state.properties.get('PAY-1')[0].evidence.includes('Links to the decision page'));
+});
+
+test('a ticket that names the old region but holds no customer data is left alone', async () => {
+  const { sample, state } = setup();
+  const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  assert.match(state.issues.get('PAY-8').summary, /Virginia/);
+  await sample.change({ pageId });
+  assert.equal(state.properties.get('PAY-8'), undefined);
+});
+
+test('a ticket that never names the old region is flagged through its code', async () => {
+  const { sample, service, state } = setup();
+  const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  assert.doesNotMatch(JSON.stringify(state.issues.get('PAY-5')), /Virginia/i);
+  await sample.change({ pageId });
+  const [seen] = await service.listForViewer();
+  const found = seen.impacts.find((i) => i.key === 'PAY-5');
+  assert.deepEqual(found.code.path, ['support-dashboard (sample)', 'customer-db (sample)', 'virginia']);
 });
 
 test('the sample never flags issues it did not create', async () => {
@@ -96,18 +117,18 @@ test('the sample never flags issues it did not create', async () => {
 
   await sample.change({ pageId });
   const flagged = [...state.properties].filter(([, entries]) => entries.length).map(([key]) => key);
-  assert.deepEqual(flagged.sort(), issueKeys.slice(0, 2));
+  assert.deepEqual(flagged.sort(), issueKeys.slice(0, 6));
 });
 
 test('a later edit of a sample page stays limited to its own issues', async () => {
   const { sample, service, api, state, page } = setup();
   const { pageId, issueKeys } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
   await sample.change({ pageId });
-  addBystander(state, 'PAY-99', 'gRPC');
+  addBystander(state, 'PAY-99', 'Frankfurt');
 
   const current = page(pageId);
   const doc = structuredClone(current.doc);
-  doc.content[1].content[0].content[0].text = 'Use GraphQL for the payments API';
+  doc.content.find((node) => node.type === 'decisionList').content[0].content[0].text = 'Store EU customer data in AWS Dublin';
   await api.updateUserPage(pageId, { version: current.version + 1, doc });
   const changes = await service.analyzePage(pageId);
 
@@ -134,6 +155,27 @@ test('waits for Jira to index the new issues before changing the decision', asyn
   assert.equal((await sample.change({ pageId })).ready, true);
 });
 
+test('waits until every issue it expects to flag can be found', async () => {
+  const { sample, state } = setup();
+  const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  state.indexedCount = 5;
+  assert.deepEqual(await sample.change({ pageId }), { ready: false });
+  assert.equal(state.edits, 0);
+});
+
+test('the decision page is named after the decision, with nothing added', async () => {
+  const { sample } = setup();
+  const { title } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  assert.equal(title, 'EU customer data residency');
+});
+
+test('a second sample in the same space gets a title of its own', async () => {
+  const { sample } = setup();
+  await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  const second = await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  assert.match(second.title, /^EU customer data residency \(Ripple sample \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\)$/);
+});
+
 test('only edits a page the sample made, and only once', async () => {
   const { sample, state } = setup();
   await assert.rejects(sample.change({ pageId: '999' }), /only edits pages its sample button made/);
@@ -154,14 +196,14 @@ test('refuses a space or project it cannot use', async () => {
 test('the sample makes later work wait on a flagged issue, so there is a blast radius to see', async () => {
   const { sample, state } = setup();
   await sample.load({ spaceId: '7', projectKey: 'PAY' });
-  assert.deepEqual(state.links, ['PAY-1 blocks PAY-4']);
+  assert.deepEqual(state.links, ['PAY-1 blocks PAY-7']);
 });
 
 test('the sample still loads on a site with no Blocks link type', async () => {
   const { sample, state } = setup();
   state.failLink = true;
   const { pageId, issueKeys } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
-  assert.equal(issueKeys.length, 4);
+  assert.equal(issueKeys.length, 8);
   assert.equal((await sample.change({ pageId })).ready, true);
 });
 
@@ -171,7 +213,14 @@ test('a judge sees what Ripple says about code, without connecting a code host',
   await sample.change({ pageId });
   const [seen] = await service.listForViewer();
   const actions = Object.fromEntries(seen.impacts.map((i) => [i.key, i.decision.action]));
-  assert.deepEqual(actions, { 'PAY-1': 'Hold the merge', 'PAY-2': 'Plan a migration' });
+  assert.deepEqual(actions, {
+    'PAY-1': 'Hold the merge',
+    'PAY-2': 'Plan a migration',
+    'PAY-3': 'Do not promote',
+    'PAY-4': 'Plan a follow-up',
+    'PAY-5': 'Add to the migration test plan',
+    'PAY-6': 'Read the ticket',
+  });
 });
 
 test('the made-up code is labelled as sample wherever it is shown', async () => {
@@ -179,21 +228,24 @@ test('the made-up code is labelled as sample wherever it is shown', async () => 
   const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
   await sample.change({ pageId });
   const [seen] = await service.listForViewer();
-  for (const impact of seen.impacts) {
+  const withCode = seen.impacts.filter((impact) => impact.code);
+  assert.equal(withCode.length, 5);
+  for (const impact of withCode) {
     assert.match(impact.code.path[0], /\(sample\)/);
     assert.ok(impact.code.files.every((file) => file.startsWith('sample/')));
   }
 });
 
-test('only the two flagged sample issues get code data', async () => {
+test('only the sample issues with code behind them get code data', async () => {
   const { sample, state } = setup();
   await sample.load({ spaceId: '7', projectKey: 'PAY' });
-  assert.deepEqual([...state.code.keys()], ['PAY-1', 'PAY-2']);
+  assert.deepEqual([...state.code.keys()], FLAGGED.slice(0, 5));
 });
 
 test('the sample still works where Ripple cannot save code data', async () => {
   const { sample, state } = setup();
   state.failCode = true;
   const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
-  assert.deepEqual((await sample.change({ pageId })).found, ['PAY-1', 'PAY-2']);
+  // Without code, the issue that never names the old region cannot be found.
+  assert.deepEqual((await sample.change({ pageId })).found, ['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4', 'PAY-6']);
 });

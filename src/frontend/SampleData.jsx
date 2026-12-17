@@ -7,7 +7,7 @@ import { missingTargets } from '../core/targets.js';
 
 /**
  * Lets someone see Ripple work without writing their own decision first:
- * make a decision page and four issues, then change the decision.
+ * make a decision page and the issues built on it, then change the decision.
  */
 export function SampleData({ onChanged }) {
   const [step, setStep] = useState('closed');
@@ -81,7 +81,7 @@ export function SampleData({ onChanged }) {
           <Stack space="space.100">
             <Text>
               {missingTargets(targets)
-                ?? 'Ripple will make a decision page in the space you pick and four issues in the project you pick, as you. You can delete them afterwards.'}
+                ?? 'A company keeps European customer data in the US and has to move it. Ripple will make the decision page in the space you pick and eight tickets in the project you pick, as you. You can delete them afterwards.'}
             </Text>
             <Label labelFor="ripple-sample-space">Confluence space</Label>
             <Select inputId="ripple-sample-space" options={targets.spaces} value={space} onChange={setSpace} />
@@ -100,12 +100,11 @@ export function SampleData({ onChanged }) {
           <Stack space="space.100">
             <Text>The decision page says: {sample.decision}</Text>
             <Link href={sample.pageUrl} openNewTab>{sample.title}</Link>
-            <Text>Made issues {sample.issueKeys.join(', ')}. Two follow the decision, one is unrelated, and one is waiting on the first.</Text>
             <Text>
-              The first two come with sample code data, as if a CI pipeline had reported on them: one is in an open
-              pull request and one is already in production.
+              Made tickets {sample.issueKeys.join(', ')}, from several teams. Some come with sample code data, as if a
+              CI pipeline had reported on them: in an open pull request, merged, on staging and in production.
             </Text>
-            <Text>Now change the decision, as a team would after a design review.</Text>
+            <Text>Now legal rules that the data has to stay in the EU. Change the decision here, or edit the page yourself.</Text>
             <Inline space="space.100">
               <Button appearance="primary" isDisabled={busy} onClick={change}>Change the decision</Button>
             </Inline>
