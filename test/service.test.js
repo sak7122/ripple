@@ -677,13 +677,14 @@ test('a ticket caught later stays flagged when the sample decision is reworded',
 });
 
 /** A flagged ticket in production, and a Jira that records what is created in it. */
-async function migrating({ failLink = false } = {}) {
+async function migrating({ failLink = false, located, load } = {}) {
   const texts = { 1: 'Store shopping carts in Redis', 2: 'Store shopping carts in PostgreSQL' };
   const state = { current: 2, created: [], links: [], hidden: false, pageHidden: false };
   const properties = new Map();
   const code = {
     stage: 'live', environment: 'Production', uses: ['redis'],
-    touches: [{ name: 'cartservice', uses: ['redis'], about: ['cart'], calls: [], files: ['cart.go'], words: ['cart'] }],
+    touches: [{ name: 'cartservice', uses: ['redis'], about: ['cart'], calls: [], files: ['cart.go'], words: ['cart'], ...(located && { spots: located.spots }) }],
+    ...(located && { source: located.source }),
   };
   const page = (v = state.current) => ({ title: 'Cart storage', version: v, url: 'https://x.atlassian.net/wiki/spaces/S/pages/7/Cart+storage', doc: doc(texts[v]) });
   const issue = (key) => ({ id: '1', key, summary: 'Add failover', issueStatus: '', entries: structuredClone(properties.get(key) ?? []), code });
@@ -716,7 +717,7 @@ async function migrating({ failLink = false } = {}) {
     saveImpacted: async () => {},
     getSample: async () => undefined,
   };
-  const service = createService({ api, store, log: () => {} });
+  const service = createService({ api, store, log: () => {}, load });
   const [{ changeId }] = await service.analyzePage('7');
   const edit = async (text) => {
     state.current += 1;
@@ -838,4 +839,68 @@ test('a preview needs a decision to start from, of a sensible length', async () 
   await assert.rejects(service.preview({ before: '   ', after: 'Use GraphQL' }), /decision as it is today/);
   await assert.rejects(service.preview({ before: undefined, after: 'Use GraphQL' }), /decision as it is today/);
   await assert.rejects(service.preview({ before: 'x'.repeat(2001), after: 'y' }), /too long/);
+});
+
+const SHA = 'c'.repeat(40);
+const where = {
+  source: { host: 'bitbucket', repo: 'acme/shop' },
+  spots: [{ path: 'src/cart.go', from: 2, to: 3, commit: SHA }],
+};
+const goFile = ['package cart', 'var store = "redis"', 'var ttl = 30', 'func main() {}'].join('\n');
+
+test('the lines behind a flag are read from the repository the pipeline named, as the viewer', async () => {
+  const urls = [];
+  const { service, changeId } = await migrating({ located: where, load: async (url) => (urls.push(url), goFile) });
+  const { snippets } = await service.codeFor({ changeId, issueKey: 'OB-2' });
+  assert.deepEqual(urls, [`https://api.bitbucket.org/2.0/repositories/acme/shop/src/${SHA}/src/cart.go`]);
+  assert.equal(snippets[0].path, 'src/cart.go');
+  assert.deepEqual(snippets[0].lines.filter((l) => l.match).map((l) => l.n), [2]);
+});
+
+test('someone who cannot see the ticket gets no lines', async () => {
+  const { service, state, changeId } = await migrating({ located: where, load: async () => goFile });
+  state.hidden = true;
+  await assert.rejects(service.codeFor({ changeId, issueKey: 'OB-2' }), /access/);
+});
+
+test('a ticket with no line data gets no snippets and nothing is fetched', async () => {
+  let fetched = false;
+  const { service, changeId } = await migrating({ load: async () => ((fetched = true), goFile) });
+  assert.deepEqual(await service.codeFor({ changeId, issueKey: 'OB-2' }), { snippets: [] });
+  assert.equal(fetched, false);
+});
+
+test('a malformed request reads nothing', async () => {
+  const { service, changeId } = await migrating({ located: where, load: async () => goFile });
+  await assert.rejects(service.codeFor({ changeId, issueKey: '../x' }), /Unknown issue/);
+  await assert.rejects(service.codeFor({ changeId: 'nope', issueKey: 'OB-2' }), /changed again/);
+});
+
+test('when Bitbucket cannot be reached the sample still shows its bundled lines, labelled', async () => {
+  const { SAMPLE_SOURCE, SAMPLE_COMMIT } = await import('../src/sample-code.js');
+  const sampleWhere = {
+    source: SAMPLE_SOURCE,
+    spots: [{ path: 'sample/signup/save-profile.js', from: 9, to: 9, commit: SAMPLE_COMMIT }],
+  };
+  const { service, changeId } = await migrating({ located: sampleWhere, load: async () => { throw new Error('HTTP 503'); } });
+  const { snippets } = await service.codeFor({ changeId, issueKey: 'OB-2' });
+  assert.equal(snippets[0].bundled, true);
+  assert.ok(snippets[0].lines.some((l) => l.n === 9));
+});
+
+test('another repository that cannot be reached is reported as unavailable, never as sample code', async () => {
+  const { service, changeId } = await migrating({ located: where, load: async () => { throw new Error('HTTP 404'); } });
+  const { snippets } = await service.codeFor({ changeId, issueKey: 'OB-2' });
+  assert.equal(snippets[0].unavailable, true);
+  assert.equal(snippets[0].bundled, undefined);
+});
+
+test('the bundled sample lines are used only for the sample repository on its own host', async () => {
+  const { SAMPLE_SOURCE, SAMPLE_COMMIT } = await import('../src/sample-code.js');
+  const spots = [{ path: 'sample/signup/save-profile.js', from: 9, to: 9, commit: SAMPLE_COMMIT }];
+  const other = SAMPLE_SOURCE.host === 'github' ? 'bitbucket' : 'github';
+  const { service, changeId } = await migrating({ located: { source: { ...SAMPLE_SOURCE, host: other }, spots }, load: async () => { throw new Error('HTTP 404'); } });
+  const { snippets } = await service.codeFor({ changeId, issueKey: 'OB-2' });
+  assert.equal(snippets[0].unavailable, true);
+  assert.equal(snippets[0].bundled, undefined);
 });

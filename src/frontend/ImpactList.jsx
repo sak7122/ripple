@@ -10,6 +10,7 @@ import { ConfirmModal } from './ConfirmModal.jsx';
 import { Diff } from './Diff.jsx';
 import { Flow, stageLabel } from './Flow.jsx';
 import { FollowUp } from './FollowUp.jsx';
+import { WhyFlagged } from './WhyFlagged.jsx';
 
 /** The changes the viewer may see, and the things they can do about them. */
 export function useChanges(refresh = 0) {
@@ -59,11 +60,6 @@ const card = xcss({
   borderRadius: 'border.radius',
   padding: 'space.200',
 });
-const note = xcss({
-  backgroundColor: 'color.background.neutral',
-  borderRadius: 'border.radius',
-  padding: 'space.150',
-});
 
 function Review({ change, impact, actions }) {
   const [asking, setAsking] = useState(false);
@@ -103,18 +99,6 @@ function Review({ change, impact, actions }) {
   );
 }
 
-function Why({ impact }) {
-  return (
-    <Box xcss={note}>
-      <Stack space="space.075">
-        <Text weight="bold">Why Ripple flagged it</Text>
-        <Text>{impact.decision.why}</Text>
-        {impact.evidence.map((line) => <Text key={line}>{line}</Text>)}
-      </Stack>
-    </Box>
-  );
-}
-
 function TicketCard({ change, impact, actions }) {
   const [open, setOpen] = useState(false);
   const stage = impact.code && stageLabel(impact.code);
@@ -132,7 +116,7 @@ function TicketCard({ change, impact, actions }) {
         <Button appearance="subtle" spacing="compact" onClick={() => setOpen(!open)}>
           {open ? 'Hide why' : 'Why flagged?'}
         </Button>
-        {open && <Why impact={impact} />}
+        {open && <WhyFlagged change={change} impact={impact} />}
         {open && impact.status !== 'dismissed' && <BlastRadius issueId={impact.id} pageId={change.pageId} code={impact.code} />}
         <Review change={change} impact={impact} actions={actions} />
         <FollowUp change={change} impact={impact} actions={actions} />
@@ -290,14 +274,7 @@ function IssueChange({ change, impact, actions }) {
         <Link href={change.pageUrl} openNewTab>{`Open ${change.pageTitle}`}</Link>
       </Box>
       {impact.code && <HowFar code={impact.code} />}
-      {impact.evidence.length > 0 && (
-        <Box xcss={note}>
-          <Stack space="space.075">
-            <Text weight="bold">Why Ripple flagged it</Text>
-            {impact.evidence.map((line) => <Text key={line}>{line}</Text>)}
-          </Stack>
-        </Box>
-      )}
+      {(impact.evidence.length > 0 || impact.code) && <WhyFlagged change={change} impact={impact} />}
       <Review change={change} impact={impact} actions={actions} />
       <FollowUp change={change} impact={impact} actions={actions} />
       {impact.status !== 'dismissed' && <BlastRadius issueId={impact.id} pageId={change.pageId} code={impact.code} />}

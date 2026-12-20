@@ -41,11 +41,11 @@ function Overview() {
   const actions = useChanges(refresh);
   return (
     <Stack space="space.250">
+      <Hero changes={actions.changes} />
       <Stack space="space.075">
         <Heading as="h1">Ripple</Heading>
         <Text color="color.text.subtle">Decisions that changed, and the work that may still follow the old version.</Text>
       </Stack>
-      <Hero changes={actions.changes} />
       {actions.changes?.length > 0 && <Counters counts={countsOf(actions.changes)} />}
       <SampleData onChanged={() => setRefresh((n) => n + 1)} />
       <WhatIf />

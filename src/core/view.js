@@ -112,3 +112,12 @@ export function verdictOf(impact) {
   }
   return { tone: TONES[impact.code?.stage] ?? 'information', heading: impact.decision.action, text: impact.decision.why };
 }
+
+/**
+ * How tall the animation is, in pixels. A frame cannot see how tall the page
+ * around it is, so this goes by the screen, less the browser and product chrome.
+ */
+export function heroHeight(screenHeight) {
+  if (!screenHeight) return 680;
+  return Math.min(1000, Math.max(520, Math.round(screenHeight - 290)));
+}

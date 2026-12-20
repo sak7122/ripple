@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { contextFromReport } from './core/code.js';
+import { contextFromReport, SAMPLE_REPO } from './core/code.js';
+import { SAMPLE_COMMIT, SAMPLE_FILES, SAMPLE_SOURCE } from './sample-code.js';
 
 const SPACE_ID = /^\d+$/;
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]*$/;
@@ -52,7 +53,7 @@ export const SAMPLE = {
       summary: 'Show order history in the support dashboard',
       text: 'Support agents should see the past orders of an EU customer as soon as they open a chat.',
       flagged: true,
-      code: { stage: 'live', environment: 'Production', file: 'sample/support/order-history.js', words: ['customer', 'order'] },
+      code: { stage: 'live', environment: 'Production', file: 'sample/support/order-history.js', words: ['customer', 'order'], find: 'database' },
     },
     // No code at all. A promise about to be made in writing.
     {
@@ -86,8 +87,32 @@ const SAMPLE_MAP = {
     'support-dashboard (sample)': { paths: ['sample/support/'], uses: [], about: ['support'], calls: ['customer-db (sample)'] },
   },
 };
-const sampleCode = ({ stage, environment = '', file, words }) =>
-  contextFromReport({ repo: 'Ripple sample data', stage, environment, map: SAMPLE_MAP, files: [{ path: file, words }] });
+
+// What a pipeline reports as the changed lines: here, the lines of the public sample repository that
+// match, grouped into ranges. The support ticket never names the region, so its lines are the ones
+// that read from the shared database.
+const OLD_REGION = /virginia/i;
+const SHARED_DATABASE = /customerDb\.query/;
+function rangesIn(file, pattern) {
+  const ranges = [];
+  for (const [index, line] of SAMPLE_FILES[file].split('\n').entries()) {
+    if (!pattern.test(line)) continue;
+    const last = ranges.at(-1);
+    if (last && last[1] === index) last[1] = index + 1;
+    else ranges.push([index + 1, index + 1]);
+  }
+  return ranges;
+}
+
+const sampleCode = ({ stage, environment = '', file, words, find }) =>
+  contextFromReport({
+    repo: SAMPLE_REPO,
+    source: SAMPLE_SOURCE,
+    stage,
+    environment,
+    map: SAMPLE_MAP,
+    files: [{ path: file, words, ranges: rangesIn(file, find === 'database' ? SHARED_DATABASE : OLD_REGION), commit: SAMPLE_COMMIT }],
+  });
 
 const paragraph = (content) => ({ type: 'paragraph', content });
 const text = (value, marks) => ({ type: 'text', text: value, ...(marks && { marks }) });

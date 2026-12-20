@@ -22,10 +22,22 @@ function mentions(term, before, text) {
  * is not enough evidence to bother a person with it.
  */
 export function scoreIssue(change, issue, pageId) {
+  return assess(change, issue, pageId, false);
+}
+
+/**
+ * Why an issue that is already flagged matches, for showing to someone who can read
+ * the decision. The lines quote words from the decision, so they are never stored.
+ */
+export function evidenceFor(change, issue, pageId) {
+  return assess(change, issue, pageId, true).evidence;
+}
+
+function assess(change, issue, pageId, flagged) {
   const { removed, added, kept } = changedTerms(change);
   const link = codeLink(change, issue.properties?.['ripple-code']);
   // Finished work only matters if it left code behind.
-  if (issue.fields?.status?.statusCategory?.key === 'done' && !link && !issue.shipped) return null;
+  if (!flagged && issue.fields?.status?.statusCategory?.key === 'done' && !link && !issue.shipped) return null;
 
   const summary = issue.fields?.summary ?? '';
   const body = adfText(issue.fields?.description);
@@ -43,7 +55,7 @@ export function scoreIssue(change, issue, pageId) {
   // in the same topic, or (for deletions and negations) strong topic overlap.
   const usesOld = oldHits.length > 0 && (topicHits.length > 0 || oldHits.length > 1);
   const sameTopic = removed.length === 0 || change.kind === 'removed' ? topicHits.length + oldHits.length >= 3 : false;
-  if (!link && !linked && !usesOld && !sameTopic) return null;
+  if (!flagged && !link && !linked && !usesOld && !sameTopic) return null;
 
   let score = 0;
   const evidence = [];
@@ -69,7 +81,7 @@ export function scoreIssue(change, issue, pageId) {
     score -= 20;
     evidence.push(`Already mentions the new wording: ${newHits.map((t) => t.word).join(', ')}`);
   }
-  if (score < POSSIBLE) return null;
+  if (!flagged && score < POSSIBLE) return null;
 
   return {
     key: issue.key,
@@ -104,9 +116,15 @@ export function candidateQueries(change) {
   const { removed, kept } = changedTerms(change);
   const wanted = searchable([...removed, ...kept]);
   if (!wanted.length) return null;
-  const clause = wanted.map((word) => `text ~ "${word}"`).join(' OR ');
+  const anyOf = (words) => words.map((word) => `text ~ "${word}"`).join(' OR ');
+  const clause = anyOf(wanted);
   const dropped = searchable(removed);
   return {
+    // A search returns a limited number of issues. Asked for on their own, the ones naming
+    // what was dropped cannot be crowded out by issues that only share a common word.
+    named: dropped.length && dropped.length < wanted.length
+      ? `statusCategory != Done AND (${anyOf(dropped)}) ORDER BY updated DESC`
+      : null,
     open: `statusCategory != Done AND (${clause}) ORDER BY updated DESC`,
     shipped: `statusCategory = Done AND development[pullrequests].all > 0 AND (${clause}) ORDER BY updated DESC`,
     code: dropped.length ? `rippleUses in (${dropped.map((word) => `"${word}"`).join(', ')})` : null,

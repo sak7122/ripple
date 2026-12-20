@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { byReview, countsOf, heroOf, progressOf, verdictOf, wordDiff } from '../src/core/view.js';
+import { byReview, countsOf, heroHeight, heroOf, progressOf, verdictOf, wordDiff } from '../src/core/view.js';
 
 const impact = (key, { status = 'open', stage, kind = 'direct', environment = '', action = 'Read the ticket' } = {}) => ({
   key,
@@ -158,4 +158,18 @@ test('a resolved ticket is no longer told what to do', () => {
   assert.deepEqual(verdictOf(impact('A-1', { status: 'resolved', stage: 'live' })), {
     tone: 'success', heading: 'Resolved', text: 'This ticket has been dealt with.',
   });
+});
+
+test('the hero takes most of a laptop screen and leaves the sample below the fold', () => {
+  assert.equal(heroHeight(1040), 750);
+  assert.equal(heroHeight(880), 590);
+});
+
+test('the hero stays usable on a short screen and does not tower on a tall one', () => {
+  assert.equal(heroHeight(600), 520);
+  assert.equal(heroHeight(2100), 1000);
+});
+
+test('the hero has a height even when the screen size is unknown', () => {
+  for (const unknown of [undefined, 0, NaN]) assert.equal(heroHeight(unknown), 680);
 });

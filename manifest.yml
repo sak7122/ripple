@@ -200,6 +200,17 @@ resources:
     path: static/hero/build
 
 permissions:
+  # Ripple reads the lines of code behind a flag from public Bitbucket and GitHub repositories. Nothing else
+  # leaves Atlassian, and what it reads is shown to the person looking and never stored.
+  external:
+    fetch:
+      backend:
+        # Only a repository path and commit go out, taken from what the pipeline reported.
+        # No end-user data, so inScopeEUD is false.
+        - address: https://api.bitbucket.org
+          inScopeEUD: false
+        - address: https://raw.githubusercontent.com
+          inScopeEUD: false
   scopes:
     - storage:app
     - read:page:confluence

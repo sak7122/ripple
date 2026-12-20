@@ -61,6 +61,8 @@ const toIssue = (issue) => ({
   summary: issue.fields?.summary ?? '',
   issueStatus: issue.fields?.status?.name ?? '',
   done: issue.fields?.status?.statusCategory?.key === 'done',
+  description: issue.fields?.description,
+  labels: issue.fields?.labels ?? [],
   entries: issue.properties?.[PROPERTY]?.entries ?? [],
   code: issue.properties?.[CODE_PROPERTY],
 });
@@ -153,7 +155,7 @@ export const atlassian = {
   async userIssue(issueKey) {
     const response = await api
       .asUser()
-      .requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary,status&properties=${PROPERTY},${CODE_PROPERTY}`);
+      .requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary,status,description,labels&properties=${PROPERTY},${CODE_PROPERTY}`);
     if (response.status === 403 || response.status === 404) return null;
     return toIssue(await json(response, `Reading ${issueKey}`));
   },
@@ -183,7 +185,7 @@ export const atlassian = {
   async userImpactedIssues(pageId) {
     const body = {
       jql: `${pageClause(pageId)} ORDER BY updated DESC`,
-      fields: ['summary', 'status'],
+      fields: FIELDS,
       properties: [PROPERTY, CODE_PROPERTY],
     };
     return (await search(api.asUser(), body, MAX_LISTED)).map(toIssue);

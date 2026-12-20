@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import Lenis from 'lenis';
+import { cameraAt, layoutPins } from './path.js';
 import splashSound from './splash.mp3';
 
 (() => {
@@ -345,13 +347,18 @@ scene.add(new THREE.Points(flyGeo, new THREE.ShaderMaterial({
 /* tickets surface as beams of light when the wave reaches their ring */
 let TICKETS = [];
 const labels = document.getElementById('labels');
+const SVG = 'http://www.w3.org/2000/svg';
+const wires = document.createElementNS(SVG, 'svg');
+wires.id = 'wires';
+labels.appendChild(wires);
 const beamGeo = new THREE.CylinderGeometry(.16, .34, 1, 24, 1, true);
 beamGeo.translate(0, .5, 0);
 function setTickets(pins) {
-  TICKETS.forEach(t => { scene.remove(t.mesh); t.mesh.material.dispose(); t.el.remove(); });
+  TICKETS.forEach(t => { scene.remove(t.mesh); t.mesh.material.dispose(); t.el.remove(); t.line.remove(); });
+  const slots = layoutPins(pins.length);
   TICKETS = pins.map((pin, i) => {
     const n = Math.min(Math.max(Math.round(Number(pin.ring)) || 0, 0), RINGS.length - 1), ring = RINGS[n];
-    const t = { ring: n, r: ring.r, ang: .55 + i * 2.39996 };
+    const t = { ring: n, r: ring.r, ang: slots[i].angle * Math.PI / 180, slot: slots[i] };
     t.pos = new THREE.Vector3(Math.cos(t.ang) * t.r, 0, Math.sin(t.ang) * t.r);
     t.u = { uC: { value: new THREE.Color(ring.c) }, uA: { value: 0 }, uTime: U.uTime };
     t.mesh = new THREE.Mesh(beamGeo, new THREE.ShaderMaterial({
@@ -369,6 +376,9 @@ function setTickets(pins) {
     strong.textContent = String(pin.action);
     t.el.append(small, strong);
     labels.appendChild(t.el);
+    t.line = document.createElementNS(SVG, 'path');
+    t.line.setAttribute('stroke', '#' + t.u.uC.value.getHexString());
+    wires.appendChild(t.line);
     return t;
   });
 }
@@ -378,27 +388,14 @@ RINGS.forEach((r, i) => {
   labels.appendChild(r.el);
 });
 
-/* camera path */
-const KEYS = [
-  [0.00, [0, 2.3, 17],    [0, 4.3, 0]],
-  [0.15, [0, 4.4, 13.5],  [0, 5.0, 0]],
-  [HIT,  [0, 1.9, 9.2],   [0, 1.0, 0]],
-  [0.40, [4.6, 2.3, 8.6],  [0, 1.25, 0]],
-  [0.49, [7.2, 4.2, 11.5], [0, .8, 0]],
-  [0.66, [13, 14, 30],    [0, 0, 0]],
-  [0.86, [0, 29, 46],     [0, -3, 0]],
-  [1.00, [-17, 27, 45],   [-6, -4, 0]]
-];
-const cp = new THREE.Vector3(), ct = new THREE.Vector3();
 function placeCamera(p) {
-  let i = 0; while (i < KEYS.length - 2 && p > KEYS[i + 1][0]) i++;
-  const a = KEYS[i], b = KEYS[i + 1], k = sstep(a[0], b[0], p);
-  cp.fromArray(a[1]).lerp(new THREE.Vector3().fromArray(b[1]), k);
-  ct.fromArray(a[2]).lerp(new THREE.Vector3().fromArray(b[2]), k);
+  const { position, target } = cameraAt(p);
+  cp.fromArray(position); ct.fromArray(target);
   const widen = camera.aspect < 1 ? 1 + (1 - camera.aspect) * .9 : 1;
   cp.sub(ct).multiplyScalar(widen).add(ct);
   camera.position.copy(cp); camera.lookAt(ct);
 }
+const cp = new THREE.Vector3(), ct = new THREE.Vector3();
 
 let composer = null;
 {
@@ -414,7 +411,7 @@ function resize() {
 addEventListener('resize', resize); resize();
 
 const copies = [
-  ['c0', -1, .001, .24, .30], ['c1', .34, .40, .60, .67], ['c2', .78, .86, 2, 3]
+  ['c0', -1, .001, .24, .30], ['c1', .33, .36, .41, .46], ['c2', .58, .66, 2, 3]
 ].map(([id, a, b, c, d]) => ({ el: document.getElementById(id), a, b, c, d }));
 const bar = document.getElementById('bar'), flash = document.getElementById('flash');
 const proj = new THREE.Vector3();
@@ -423,14 +420,25 @@ function screenOf(v) {
   return proj.z < 1 ? [(proj.x * .5 + .5) * width(), (-proj.y * .5 + .5) * height()] : null;
 }
 
-const DURATION = 12000;
-let p = 0, startedAt = performance.now(), held = null;
-function replay() { startedAt = performance.now(); held = null; lastSince = null; }
+/* Scrolling moves through the animation, smoothed by Lenis. It plays itself by
+   scrolling, until someone takes over with the wheel or a finger. */
+const DURATION = 13;
+const scroller = document.getElementById('scroller');
+const lenis = new Lenis({ wrapper: scroller, content: document.getElementById('track'), lerp: .075,
+  // At either end the wheel is left alone, so it scrolls the Ripple page instead.
+  virtualScroll: e => !(e.deltaY > 0 && lenis.scroll >= lenis.limit - 1) && !(e.deltaY < 0 && lenis.scroll <= 1) });
+function play() {
+  lenis.resize();
+  lenis.scrollTo(lenis.limit, { duration: DURATION, easing: t => t });
+}
+let p = 0, held = null;
+function replay() { held = null; lastSince = null; lenis.scrollTo(0, { immediate: true, force: true }); play(); }
+if (!reduce.matches) setTimeout(() => { if (lenis.scroll < 2) play(); }, 900);
 document.getElementById('again').onclick = replay;
 
 const ray = new THREE.Raycaster(), ground = new THREE.Plane(UP, 0), hit = new THREE.Vector3();
 let next = 0;
-canvas.addEventListener('pointerdown', e => {
+scroller.addEventListener('pointerdown', e => {
   const box = canvas.getBoundingClientRect();
   ray.setFromCamera({ x: (e.clientX - box.left) / box.width * 2 - 1, y: -(e.clientY - box.top) / box.height * 2 + 1 }, camera);
   if (ray.ray.intersectPlane(ground, hit) && hit.length() < 60) { drops[next].set(hit.x, hit.z, U.uTime.value); next = (next + 1) % 8; }
@@ -472,7 +480,8 @@ let lastSince = null;
 const t0 = performance.now();
 function frame(now) {
   U.uTime.value = (now - t0) / 1000;
-  p = held ?? (reduce.matches ? 1 : clamp((now - startedAt) / DURATION));
+  lenis.raf(now);
+  p = held ?? (reduce.matches ? 1 : lenis.limit > 0 ? clamp(lenis.scroll / lenis.limit) : 0);
 
   const T = U.uTime.value;
   const fall = clamp((p - .15) / (HIT - .15));
@@ -523,7 +532,7 @@ function frame(now) {
   camera.updateMatrixWorld();
   RINGS.forEach((r, i) => {
     const s = screenOf(proj.set(0, 0, r.r).clone());
-    const o = U.uRingOn.value[i] * sstep(.66, .76, p);
+    const o = U.uRingOn.value[i] * sstep(.40, .46, p);
     r.el.style.opacity = s ? o : 0;
     if (s) r.el.style.transform = 'translate(' + s[0] + 'px,' + (s[1] + 6) + 'px) translateX(-50%)';
   });
@@ -534,9 +543,18 @@ function frame(now) {
     t.mesh.visible = on > .001;
     t.mesh.scale.set(1, Math.max(.001, pop * (3.6 + t.ring * .7)), 1);
     const s = screenOf(t.pos.clone().setY(pop * (3.6 + t.ring * .7)));
-    const o = on * sstep(.68, .78, p);
+    const o = on * sstep(.40, .46, p);
     t.el.style.opacity = s ? o : 0;
-    if (s) t.el.style.transform = 'translate(' + s[0] + 'px,' + s[1] + 'px) translate(-50%,-100%) scale(' + (.85 + .15 * on) + ')';
+    const { right, top } = t.slot, W = width();
+    const x = right ? W * .985 : W * .015, y = height() * top;
+    t.el.style.transformOrigin = right ? '100% 50%' : '0 50%';
+    t.el.style.transform = 'translate(' + x + 'px,' + y + 'px) ' + (right ? 'translateX(-100%) ' : '') + 'scale(' + (.85 + .15 * on) + ')';
+    const foot = screenOf(t.pos.clone().setY(.6));
+    t.line.setAttribute('opacity', foot ? o * .75 : 0);
+    if (foot) {
+      const ex = x + (right ? -1 : 1) * t.el.offsetWidth, ey = y + t.el.offsetHeight / 2;
+      t.line.setAttribute('d', 'M' + ex + ' ' + ey + ' H' + (ex + (right ? -18 : 18)) + ' L' + foot[0] + ' ' + foot[1]);
+    }
   });
 
   copies.forEach(c => {

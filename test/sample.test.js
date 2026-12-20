@@ -20,7 +20,7 @@ function setup() {
       state.code.set(key, structuredClone(code));
     },
     userImpactedIssues: async () => [...state.properties].map(([key, entries]) => ({
-      id: key.split('-')[1], key, summary: state.issues.get(key).summary, issueStatus: 'To Do', entries: structuredClone(entries), code: state.code.get(key),
+      id: key.split('-')[1], key, summary: state.issues.get(key).summary, description: state.issues.get(key).description, issueStatus: 'To Do', entries: structuredClone(entries), code: state.code.get(key),
     })),
     userSpaces: async () => [{ id: '7', key: 'S', name: 'Team' }],
     userProjects: async () => [{ key: 'PAY', name: 'Payments' }],
@@ -78,7 +78,7 @@ function addBystander(state, key, region = 'Virginia') {
 const FLAGGED = ['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4', 'PAY-5', 'PAY-6'];
 
 test('the sample flags the six issues that depend on where the data is kept, and nothing else', async () => {
-  const { sample, state, page } = setup();
+  const { sample, service, state, page } = setup();
   const loaded = await sample.load({ spaceId: '7', projectKey: 'PAY' });
   assert.deepEqual(loaded.issueKeys, [...FLAGGED, 'PAY-7', 'PAY-8']);
   assert.equal(extractDecisions(page(loaded.pageId).doc)[0].text, SAMPLE.before);
@@ -88,7 +88,8 @@ test('the sample flags the six issues that depend on where the data is kept, and
   assert.deepEqual(outcome.found, FLAGGED);
   assert.equal(extractDecisions(page(loaded.pageId).doc)[0].text, SAMPLE.after);
   assert.equal(state.properties.get('PAY-1')[0].level, 'likely');
-  assert.ok(state.properties.get('PAY-1')[0].evidence.includes('Links to the decision page'));
+  const [seen] = await service.listForViewer();
+  assert.ok(seen.impacts.find((i) => i.key === 'PAY-1').evidence.includes('Links to the decision page'));
 });
 
 test('a ticket that names the old region but holds no customer data is left alone', async () => {
@@ -141,8 +142,8 @@ test('the search for a sample page is limited to its project, so a busy site can
   const { sample, state } = setup();
   const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
   await sample.change({ pageId });
-  assert.equal(state.searches.length, 1);
-  assert.match(state.searches[0], /^project = "PAY" AND statusCategory != Done AND /);
+  assert.ok(state.searches.length > 0);
+  for (const jql of state.searches) assert.match(jql, /^project = "PAY" AND statusCategory != Done AND /);
 });
 
 test('waits for Jira to index the new issues before changing the decision', async () => {
@@ -248,4 +249,24 @@ test('the sample still works where Ripple cannot save code data', async () => {
   const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
   // Without code, the issue that never names the old region cannot be found.
   assert.deepEqual((await sample.change({ pageId })).found, ['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4', 'PAY-6']);
+});
+
+test('each sample ticket points at the lines in the public sample repository that mention the old region', async () => {
+  const { SAMPLE_SOURCE, SAMPLE_COMMIT, SAMPLE_FILES } = await import('../src/sample-code.js');
+  const { sample, service } = setup();
+  const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
+  await sample.change({ pageId });
+  const [seen] = await service.listForViewer();
+  for (const impact of seen.impacts.filter((i) => i.code)) {
+    assert.deepEqual(impact.code.source, SAMPLE_SOURCE);
+    assert.ok(impact.code.spots.length > 0);
+    for (const spot of impact.code.spots) {
+      assert.equal(spot.commit, SAMPLE_COMMIT);
+      assert.ok(SAMPLE_FILES[spot.path], `${spot.path} is in the bundled copy`);
+      const lines = SAMPLE_FILES[spot.path].split('\n');
+      const asked = impact.code.focus.map((w) => w.toLowerCase());
+      const shown = lines.slice(spot.from - 1, spot.to).join('\n').toLowerCase();
+      assert.ok(asked.some((w) => shown.includes(w)), `${spot.path}:${spot.from} mentions ${asked}`);
+    }
+  }
 });

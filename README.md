@@ -63,7 +63,17 @@ To set it up in a repository:
 
 The script reports file paths and the words on changed lines, for issue keys it finds in the branch name or
 commit messages. Ripple keeps a summary on the issue as the `ripple-code` property, indexed for JQL as `rippleUses`.
-The web trigger is static, so the app stays eligible for Runs on Atlassian.
+
+When a ticket has code behind it, **Why Ripple flagged it** shows the lines themselves. The script also reports the
+repository, the commit each file's line numbers are true at and the changed line ranges. Ripple stores only those
+(never the code): it reads the lines from the public repository when someone opens the ticket, as a plain request
+to `api.bitbucket.org` (Bitbucket) or `raw.githubusercontent.com` (GitHub), and shows them to that person.
+The sample data points at a public GitHub repository, [sak7122/ripple-sample-repo](https://github.com/sak7122/ripple-sample-repo),
+and falls back to a bundled copy if GitHub cannot be reached. Lines are redacted if they look like a secret.
+
+Because of that outbound request the app declares those two domains under `permissions.external.fetch.backend`,
+and so is **not** eligible for Runs on Atlassian (`forge eligibility`: "App is egressing data"). Private
+repositories are not read yet.
 
 To see it work without writing your own decision, open the **Ripple** page in Confluence and press
 **Try with sample data**. It builds a common incident at scale as you: a company stores European customers' data
@@ -88,8 +98,9 @@ Matching is rule-based (dropped wording, shared topic, links to the page), so it
 
 Each impact is saved on its Jira issue as the `ripple` issue property, indexed for JQL as `ripplePage`,
 so Jira and Confluence read the same data however Forge splits app storage between them. The property holds page and version references,
-evidence, and the review verdict. Decision text is read from Confluence as the person viewing, so page and
-issue permissions both apply, and it is copied into a Jira comment only when the person confirming asks for that.
+a score, and the review verdict. No words from the decision are saved there: decision text is read from Confluence as
+the person viewing, and why an issue matched is worked out from it for that person, so page and issue permissions both
+apply. Decision text is copied into a Jira comment only when the person confirming asks for that.
 
 ## Develop
 
@@ -206,7 +217,7 @@ Not yet verified: goals with real data, and behaviour for a second user with res
 
 ## Production
 
-1. `npm test` (210 tests) and `forge lint -e production`.
+1. `npm test` (229 tests) and `forge lint -e production`.
 2. Read the note on the `compatibility` block above: the first production deploy makes it permanent.
 3. `forge deploy -e production`
 4. Choose a site that does not have the development app installed. Both environments use the same
@@ -236,8 +247,9 @@ Not yet verified: goals with real data, and behaviour for a second user with res
   that flagged nothing is not watched. A sample decision only catches new issues in the project it was made in.
 - The overview lists at most 100 affected issues, and each issue keeps its latest 10 impacts.
 - Giving a verdict needs permission to edit the issue.
-- Anyone who can view an issue can read its `ripple` property through the Jira API, including which
-  topic words matched. It does not contain the decision text.
+- Anyone who can view an issue can read its `ripple` property through the Jira API. It holds no words from the
+  decision, but it does show that the issue was flagged and for which page ID, so someone who can create issues
+  could test guesses about a restricted decision by seeing what gets flagged.
 
 ## Credits
 

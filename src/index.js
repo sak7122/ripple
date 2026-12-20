@@ -11,7 +11,27 @@ import { store } from './store.js';
 
 // Pages that show a "Reset demo" button. Unset, as in production, means none.
 const demoPages = (process.env.RIPPLE_DEMO_PAGES ?? '').split(',').map((id) => id.trim()).filter(Boolean);
-const service = createService({ api: atlassian, store, demoPages });
+
+// Public source code, read with a plain request and no credentials. Only Bitbucket's API or
+// GitHub's raw file host, only a text file, and never more than a few seconds or a few hundred kilobytes.
+const SOURCE_HOSTS = ['https://api.bitbucket.org/2.0/repositories/', 'https://raw.githubusercontent.com/'];
+const MAX_BYTES = 300_000;
+const WAIT_MS = 4000;
+async function loadSource(url) {
+  if (!SOURCE_HOSTS.some((host) => String(url).startsWith(host))) throw new Error('Not a supported code host');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), WAIT_MS);
+  try {
+    const response = await forge.fetch(url, { headers: { accept: 'text/plain' }, signal: controller.signal, redirect: 'error' });
+    if (!response.ok) throw new Error(`The code host answered ${response.status}`);
+    if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('File is too large');
+    return (await response.text()).slice(0, MAX_BYTES);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const service = createService({ api: atlassian, store, demoPages, load: loadSource });
 const sample = createSample({ api: atlassian, store, service });
 const resolver = new Resolver();
 
@@ -21,6 +41,8 @@ const contextIssue = (req) => req.context.extension?.issue?.key;
 resolver.define('listChanges', (req) => service.listForViewer({ issueKey: contextIssue(req) }));
 resolver.define('decide', (req) => service.decide(req.payload));
 resolver.define('followUp', (req) => service.followUp(req.payload));
+// Only the ticket and the change come from the browser. Where the code is comes from what was stored.
+resolver.define('codeFor', (req) => service.codeFor({ changeId: req.payload?.changeId, issueKey: req.payload?.issueKey }));
 // The page ID comes from Forge's context, like the issue key.
 resolver.define('pageBanner', (req) => service.bannerFor(req.context.extension?.content?.id));
 resolver.define('resetDemo', (req) => {

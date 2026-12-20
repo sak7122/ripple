@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { diffDecisions, extractDecisions, onlyAdds, withDecisionFrom } from './core/decisions.js';
 import { codeLink } from './core/code.js';
+import { apiUrl, snippetsFor } from './core/snippet.js';
 import { followUpFor } from './core/comment.js';
-import { candidateQueries, rankImpacts, scoreIssue } from './core/matcher.js';
+import { candidateQueries, evidenceFor, rankImpacts, scoreIssue } from './core/matcher.js';
 import { decide as decideAction } from './core/verdict.js';
+import { SAMPLE_COMMIT, SAMPLE_FILES, SAMPLE_SOURCE } from './sample-code.js';
 
 const MAX_ENTRIES_PER_ISSUE = 10;
 const MAX_WATCHED_DECISIONS = 25;
@@ -21,6 +23,16 @@ const NEXT = {
   undo: { dismissed: 'open', resolved: 'confirmed' },
 };
 
+// A decision page can be restricted and an issue property cannot, so words that matched
+// are worked out again for each viewer. Flags saved by older versions still carry them.
+const unworded = ({ evidence, ...entry }) => entry;
+
+function explain(details, issue, pageId) {
+  const [diff] = diffDecisions([{ id: 'd', text: details.before }], details.after ? [{ id: 'd', text: details.after }] : []);
+  const lines = diff ? evidenceFor(diff, issue, pageId) : [];
+  return lines.length ? lines : ['This ticket has been edited since Ripple flagged it.'];
+}
+
 const fingerprint = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 /**
@@ -31,7 +43,7 @@ const fingerprint = (text) => createHash('sha256').update(text).digest('hex').sl
  * issues themselves, where both can read them. Only references are stored there:
  * decision text is read from Confluence as the person looking at it.
  */
-export function createService({ api, store, demoPages = [], now = () => new Date().toISOString(), log = console.warn }) {
+export function createService({ api, store, demoPages = [], now = () => new Date().toISOString(), log = console.warn, load }) {
   /** Compares a page with the last version Ripple saw and records the impact. */
   async function analyzePage(pageId) {
     const page = await api.getPage(pageId);
@@ -77,7 +89,9 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     if (!jql) return [];
     if (!sample) return search(jql);
     if (!sample.issueKeys.length) return [];
-    const issues = await api.searchIssues(`project = "${sample.projectKey}" AND ${jql.open}`);
+    const within = (query) => api.searchIssues(`project = "${sample.projectKey}" AND ${query}`);
+    const issues = [...(jql.named ? await within(jql.named) : []), ...(await within(jql.open))]
+      .filter((issue, i, all) => all.findIndex((other) => other.key === issue.key) === i);
     // Tickets made later and flagged as new work belong to the sample too.
     return issues.filter((issue) => sample.issueKeys.includes(issue.key) || flagged.includes(issue.key));
   }
@@ -87,6 +101,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     const add = (issues, extra) => {
       for (const issue of issues) found.set(issue.key, { ...found.get(issue.key), ...issue, ...extra });
     };
+    if (jql.named) add(await find(jql.named));
     add(await find(jql.open));
     // Both need something a site may not have: code reports, or development data.
     const extras = [[jql.code, {}], [jql.shipped, { shipped: true }]];
@@ -149,32 +164,40 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     // Remembered first, so a half-finished run can still be cleaned up.
     await store.saveImpacted(pageId, decisionId, keys);
 
+    const kept = [];
     for (const key of keys) {
       const entries = existing.get(key) ?? (await api.readImpacts(key));
       const old = entries.find(same);
-      // Already recorded for this wording: keep any verdict a person has given.
-      if (old?.mark === change.mark) continue;
       const match = found.get(key);
+      // Already recorded for this wording: keep any verdict a person has given.
+      if (old?.mark === change.mark) {
+        if (!match) kept.push(key);
+        continue;
+      }
       if (!old && !match) continue;
       const rest = entries.filter((e) => !same(e));
+      if (!match && (await verdictToKeep(old, old.baseVersion, diff, textAt)) !== 'open') {
+        // Fixing or closing a ticket stops it matching. That is no reason to forget it was dealt with.
+        rest.unshift({ ...unworded(old), ...change, baseVersion: old.baseVersion });
+        kept.push(key);
+      }
       if (match) {
-        const { level, score, evidence } = match.impact;
+        const { level, score } = match.impact;
         const status = await verdictToKeep(old, match.baseVersion, diff, textAt);
         rest.unshift({
           ...change,
           baseVersion: match.baseVersion,
           level,
           score,
-          evidence,
           status,
           ...(status !== 'open' && old?.finished && { finished: true }),
           ...(old?.commentId && { commentId: old.commentId }),
           ...(old?.followUp && old.baseVersion === match.baseVersion && { followUp: old.followUp }),
         });
       }
-      await api.writeImpacts(key, rest.slice(0, MAX_ENTRIES_PER_ISSUE));
+      await api.writeImpacts(key, rest.slice(0, MAX_ENTRIES_PER_ISSUE).map(unworded));
     }
-    await store.saveImpacted(pageId, decisionId, [...found.keys()]);
+    await store.saveImpacted(pageId, decisionId, [...found.keys(), ...kept]);
     return [...found.values()].map(({ impact }) => impact).sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
   }
 
@@ -217,11 +240,11 @@ export function createService({ api, store, demoPages = [], now = () => new Date
         const [diff] = diffDecisions([{ id: decisionId, text: before }], after ? [{ id: decisionId, text: after }] : []);
         const impact = diff && scoreIssue(diff, issue, pageId);
         if (!impact) continue;
-        const { level, score, evidence } = impact;
+        const { level, score } = impact;
         flags.push({
           changeId, pageId, decisionId, baseVersion, version, mark, detectedAt,
           ...(sampleProject && { sampleProject }),
-          level, score, evidence, status: 'open', late: true,
+          level, score, status: 'open', late: true,
         });
         break;
       }
@@ -232,7 +255,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     const current = await api.readImpacts(issueKey);
     const fresh = flags.filter((f) => !current.some((e) => e.pageId === f.pageId && e.decisionId === f.decisionId));
     if (!fresh.length) return [];
-    await api.writeImpacts(issueKey, [...fresh, ...current].slice(0, MAX_ENTRIES_PER_ISSUE));
+    await api.writeImpacts(issueKey, [...fresh, ...current].slice(0, MAX_ENTRIES_PER_ISSUE).map(unworded));
     return [issueKey];
   }
 
@@ -276,11 +299,16 @@ export function createService({ api, store, demoPages = [], now = () => new Date
         if (pageId && entry.pageId !== pageId) continue;
         const id = `${entry.changeId}@${entry.baseVersion}`;
         if (!changes.has(id)) changes.set(id, { entry, impacts: [] });
-        const { level, score, evidence } = entry;
+        const { level, score } = entry;
         // Closing a ticket after it was confirmed deals with it. One that was already closed then is another matter.
         const closed = entry.status === 'confirmed' && !entry.finished && issue.done === true;
         changes.get(id).impacts.push({
-          key: issue.key, id: issue.id, summary: issue.summary, issueStatus: issue.issueStatus, level, score, evidence,
+          key: issue.key, id: issue.id, summary: issue.summary, issueStatus: issue.issueStatus, level, score,
+          source: {
+            key: issue.key,
+            fields: { summary: issue.summary, description: issue.description, labels: issue.labels },
+            properties: { 'ripple-code': issue.code },
+          },
           status: closed ? 'resolved' : entry.status,
           ...(closed && { closed }),
           ...(entry.late && { late: true }),
@@ -298,7 +326,11 @@ export function createService({ api, store, demoPages = [], now = () => new Date
         impacts.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
         const { changeId, pageId: id, version, detectedAt } = entry;
         // Worked out on reading, so it follows the code as it moves on.
-        const decided = impacts.map(({ context, ...impact }) => ({ ...impact, ...judge(details, context) }));
+        const decided = impacts.map(({ context, source, ...impact }) => ({
+          ...impact,
+          evidence: explain(details, source, id),
+          ...judge(details, context),
+        }));
         return { id: changeId, pageId: id, version, detectedAt, resettable: demoPages.includes(id), ...details, impacts: decided };
       }),
     );
@@ -340,7 +372,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     if (!status) return entry;
 
     const finished = verdict === 'confirmed' && issue.done ? { finished: true } : {};
-    const withStatus = (status, extra) => issue.entries.map((e) => (e === entry ? { ...e, ...extra, status } : e));
+    const withStatus = (status, extra) => issue.entries.map((e) => unworded(e === entry ? { ...e, ...extra, status } : e));
     // Saved before commenting, so a refused save can never lead to repeat comments.
     await api.userWriteImpacts(issueKey, withStatus(status, finished));
     if (verdict === 'confirmed') {
@@ -379,7 +411,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     const project = issueKey.slice(0, issueKey.lastIndexOf('-'));
     const { summary, doc } = followUpFor(issueKey, { ...details, pageId: entry.pageId, decision: judge(details, issue.code).decision });
     const key = await api.createUserIssue(project, await api.userIssueType(project), summary, doc, 'followup');
-    await api.userWriteImpacts(issueKey, issue.entries.map((e) => (e === entry ? { ...e, followUp: key } : e)));
+    await api.userWriteImpacts(issueKey, issue.entries.map((e) => unworded(e === entry ? { ...e, followUp: key } : e)));
     try {
       await api.userRelateIssues(key, issueKey);
     } catch (error) {
@@ -387,6 +419,40 @@ export function createService({ api, store, demoPages = [], now = () => new Date
       log(`Could not link ${key} to ${issueKey}: ${error.message}`);
     }
     return { key };
+  }
+
+  /**
+   * The lines of code behind a flag. Read from the public repository and commit the
+   * pipeline reported, and never from anything the browser sends beyond the ticket and change.
+   * Nothing is stored. The public sample repository falls back to a bundled copy.
+   */
+  async function codeFor({ changeId, issueKey }) {
+    if (!ISSUE_KEY.test(issueKey ?? '')) throw new Error('Unknown issue');
+    const issue = await api.userIssue(issueKey);
+    if (!issue) throw new Error('You do not have access to this');
+    const entry = issue.entries.find((e) => e.changeId === changeId);
+    if (!entry) throw new Error('This decision has changed again. Reload to see the latest.');
+    const details = await pageReader()(entry);
+    if (!details) throw new Error('You do not have access to this');
+
+    const link = judge(details, issue.code).code;
+    if (!link?.source || !link.spots?.length || !load) return { snippets: [] };
+    // The public sample repository's files ship with Ripple, for when Bitbucket cannot be reached.
+    const isSample = link.source.host === SAMPLE_SOURCE.host && link.source.repo === SAMPLE_SOURCE.repo;
+    const fromBundle = new Set();
+    const read = async (url) => {
+      try {
+        return await load(url);
+      } catch (error) {
+        log(`Could not read ${url}: ${error.message}`);
+        const path = Object.keys(SAMPLE_FILES).find((file) => url === apiUrl(SAMPLE_SOURCE, file, SAMPLE_COMMIT));
+        if (!isSample || !path) throw error;
+        fromBundle.add(url);
+        return SAMPLE_FILES[path];
+      }
+    };
+    const snippets = await snippetsFor({ source: link.source, spots: link.spots, focus: link.focus, load: read });
+    return { snippets: snippets.map((s) => (fromBundle.has(apiUrl(link.source, s.path, s.commit)) ? { ...s, bundled: true } : s)) };
   }
 
   /**
@@ -453,5 +519,5 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     await store.saveImpacted(pageId, decisionId, []);
   }
 
-  return { analyzePage, checkIssue, listForViewer, bannerFor, decide, followUp, preview, reset };
+  return { analyzePage, checkIssue, listForViewer, bannerFor, decide, followUp, codeFor, preview, reset };
 }

@@ -179,3 +179,46 @@ test('a check that fails does not lose the report', async () => {
   assert.equal(answer.outputKey, 'ok');
   assert.deepEqual(written, ['OB-1', 'OB-2']);
 });
+
+test('the pipeline reports the line ranges each commit added, and none for a deleted file', () => {
+  const built = buildReport({ diff, branch: 'OB-3-x', messages: 'OB-3', map, stage: 'review', repo: 'shop' });
+  assert.deepEqual(built.files[0].ranges, [[11, 12]]);
+  assert.deepEqual(built.files[1].ranges, []);
+});
+
+test('each file carries the commit its line numbers are true at: the last one to change it', async () => {
+  const { reportsFor } = await import('../pipeline/ripple-report.mjs');
+  const hunk = (path, header, line) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${header}\n+${line}\n`;
+  const commits = [
+    { sha: 'a'.repeat(40), message: 'OB-3 first', diff: hunk('src/cartservice/a.cs', '@@ -1,0 +2,3 @@', 'cart one') },
+    { sha: 'b'.repeat(40), message: 'OB-6 other', diff: hunk('src/cartservice/a.cs', '@@ -1,0 +1 @@', 'shifted') },
+    { sha: 'c'.repeat(40), message: 'OB-3 second', diff: hunk('src/cartservice/a.cs', '@@ -4 +9 @@', 'cart two') },
+  ];
+  const source = { host: 'bitbucket', repo: 'acme/shop' };
+  const reports = reportsFor({ commits, branch: 'release/production/1', map, stage: 'live', environment: 'production', repo: 'shop', source });
+  const three = reports.find((r) => r.issues[0] === 'OB-3');
+  assert.deepEqual(three.source, source);
+  assert.deepEqual(three.files.map((f) => [f.path, f.ranges, f.commit[0]]), [['src/cartservice/a.cs', [[9, 9]], 'c']]);
+  assert.ok(['cart', 'one', 'two'].every((w) => three.files[0].words.includes(w)));
+  const six = reports.find((r) => r.issues[0] === 'OB-6');
+  assert.deepEqual(six.files.map((f) => [f.ranges, f.commit[0]]), [[[[1, 1]], 'b']]);
+});
+
+test('the repository comes from the pipeline, and only if it is a Bitbucket workspace/repository name', async () => {
+  const { sourceFrom } = await import('../pipeline/ripple-report.mjs');
+  assert.deepEqual(sourceFrom({ BITBUCKET_REPO_FULL_NAME: 'acme/shop' }), { host: 'bitbucket', repo: 'acme/shop' });
+  assert.equal(sourceFrom({}), undefined);
+  assert.equal(sourceFrom({ BITBUCKET_REPO_FULL_NAME: '../etc/passwd' }), undefined);
+});
+
+test('a report with line ranges is stored with them, and the code context can find the lines again', async () => {
+  const { send, stored } = setup();
+  const located = {
+    ...report,
+    source: { host: 'bitbucket', repo: 'acme/shop' },
+    files: [{ path: 'src/cartservice/basket.go', words: ['cart'], ranges: [[11, 12]], commit: 'd'.repeat(40) }],
+  };
+  assert.equal(await send(located), 'ok');
+  const touch = [...stored.values()][0].touches.find((t) => t.name === 'cartservice');
+  assert.deepEqual(touch.spots, [{ path: 'src/cartservice/basket.go', from: 11, to: 12, commit: 'd'.repeat(40) }]);
+});

@@ -1,4 +1,5 @@
 import { changedTerms } from './decisions.js';
+import { validSource, validSpot } from './snippet.js';
 import { terms } from './text.js';
 
 /**
@@ -11,16 +12,30 @@ import { terms } from './text.js';
 
 export const STAGE_ORDER = ['review', 'merged', 'deployed', 'live'];
 
+/** The repository name on code context that the sample data made up. */
+export const SAMPLE_REPO = 'Ripple sample data';
+
 // An issue property holds 32 KB.
 const MAX_COMPONENTS = 8;
 const MAX_FILES = 15;
 const MAX_WORDS = 100;
 const MAX_TEXT = 120;
+const MAX_SPOTS = 6;
 
 const list = (value) => (Array.isArray(value) ? value : []);
 const clip = (value) => String(value).slice(0, MAX_TEXT);
 const keysOf = (words) => [...terms(list(words).join(' ')).keys()];
 const union = (a, b, max) => [...new Set([...a, ...b])].slice(0, max);
+
+// Where lines changed, not what they say: a path and a line range, read back from Bitbucket on demand.
+// Each range is true at the commit that changed it, so it carries that commit. Newest first.
+const spotKey = (s) => `${s.path}:${s.from}-${s.to}@${s.commit}`;
+const joinSpots = (fresh = [], old = []) => {
+  const seen = new Map([...fresh, ...old].map((spot) => [spotKey(spot), spot]));
+  return [...seen.values()].slice(0, MAX_SPOTS);
+};
+const spotsOf = (path, ranges, commit) =>
+  list(ranges).map((range) => ({ path, from: range?.[0], to: range?.[1], commit })).filter(validSpot);
 const usedBy = (touches) =>
   [...new Set(touches.flatMap((t) => [...t.uses, ...t.calls.flatMap((call) => call.uses)]))];
 
@@ -30,6 +45,7 @@ export function contextFromReport(report) {
   const components = report.map?.components;
   if (!components || typeof components !== 'object') throw new Error('Malformed map');
 
+  const source = validSource(report.source) ? { host: report.source.host, repo: report.source.repo } : undefined;
   const describe = (name) => ({
     name: clip(name),
     uses: list(components[name].uses).map((u) => clip(u).toLowerCase()),
@@ -48,6 +64,10 @@ export function contextFromReport(report) {
     const touch = touches.get(name);
     touch.files = union(touch.files, [clip(path)], MAX_FILES);
     touch.words = union(touch.words, keysOf(file.words).map(clip), MAX_WORDS);
+    if (source) {
+      const spots = joinSpots(spotsOf(path, file.ranges, file.commit), touch.spots);
+      if (spots.length) touch.spots = spots;
+    }
   }
 
   const found = [...touches.values()];
@@ -58,19 +78,27 @@ export function contextFromReport(report) {
     environment: clip(report.environment ?? ''),
     uses: usedBy(found),
     touches: found,
+    ...(source && { source }),
   };
 }
 
 /** Adds a newer report to what is already known. Work never moves backwards. */
 export function mergeContext(known, fresh) {
-  if (!known) return fresh;
+  if (!known || (known.repo === SAMPLE_REPO && fresh.repo !== SAMPLE_REPO)) return fresh;
   const touches = new Map(known.touches.map((t) => [t.name, t]));
   for (const touch of fresh.touches) {
     const old = touches.get(touch.name);
+    const spots = joinSpots(touch.spots, old?.spots);
     touches.set(touch.name, old
-      ? { ...touch, files: union(old.files, touch.files, MAX_FILES), words: union(old.words, touch.words, MAX_WORDS) }
+      ? {
+        ...touch,
+        files: union(old.files, touch.files, MAX_FILES),
+        words: union(old.words, touch.words, MAX_WORDS),
+        ...(spots.length && { spots }),
+      }
       : touch);
   }
+  const source = fresh.source ?? known.source;
   const merged = [...touches.values()].slice(0, MAX_COMPONENTS);
   const further = STAGE_ORDER.indexOf(fresh.stage) >= STAGE_ORDER.indexOf(known.stage) ? fresh : known;
   return {
@@ -80,6 +108,7 @@ export function mergeContext(known, fresh) {
     environment: further.environment,
     uses: usedBy(merged),
     touches: merged,
+    ...(source && { source }),
   };
 }
 
@@ -88,6 +117,10 @@ export function mergeContext(known, fresh) {
  * component that uses the dropped technology for this purpose. Downstream: it
  * changed something that calls that component, in code about the same thing.
  */
+// What a person needs to see the lines: where they are, and the words to look for in them.
+const located = (touch, context, focus) =>
+  touch.spots?.length && context.source ? { source: context.source, spots: touch.spots, focus } : {};
+
 export function codeLink(change, context) {
   if (!context?.touches?.length) return null;
   const { removed, kept } = changedTerms(change);
@@ -99,13 +132,14 @@ export function codeLink(change, context) {
 
   for (const touch of context.touches) {
     const tech = droppedTech(touch);
-    if (tech) return { kind: 'direct', tech, path: [touch.name, tech], files: touch.files.slice(0, 5) };
+    if (tech) return { kind: 'direct', tech, path: [touch.name, tech], files: touch.files.slice(0, 5), ...located(touch, context, [tech]) };
   }
   for (const touch of context.touches) {
     for (const call of touch.calls) {
       const tech = droppedTech(call);
       if (tech && call.about.some((word) => touch.words.includes(word))) {
-        return { kind: 'downstream', tech, path: [touch.name, call.name, tech], files: touch.files.slice(0, 5) };
+        const focus = call.about.filter((word) => touch.words.includes(word));
+        return { kind: 'downstream', tech, path: [touch.name, call.name, tech], files: touch.files.slice(0, 5), ...located(touch, context, focus) };
       }
     }
   }

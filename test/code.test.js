@@ -81,6 +81,12 @@ test('a malformed report is refused', () => {
   assert.throws(() => contextFromReport(report([], { map: null })), /map/);
 });
 
+test('the first real report replaces what the sample data made up', () => {
+  const made = context([['src/cartservice/made-up.cs', 'basket']], { repo: 'Ripple sample data', stage: 'live', environment: 'Production' });
+  const real = context([['terraform/memorystore.tf', 'replica']], { repo: 'shop', stage: 'review' });
+  assert.deepEqual(mergeContext(made, real), real);
+});
+
 test('later reports add files and never move the stage backwards', () => {
   const live = context([['terraform/memorystore.tf', 'replica']], { stage: 'live', environment: 'Production' });
   const merged = mergeContext(mergeContext(ttl, live), basket);
@@ -145,4 +151,70 @@ test('a finished ticket that shipped no code is left alone', () => {
 test('a finished ticket with a pull request is judged on its words', () => {
   const text = { ...issue('Add Redis failover for shopping carts', null, done), shipped: true };
   assert.ok(scoreIssue(change, text, '1'));
+});
+
+// Where the changed lines are, so they can be shown later. Never the code itself.
+const where = { host: 'bitbucket', repo: 'acme/boutique' };
+const sha = (c) => c.repeat(40);
+const located = (files, extra = {}) =>
+  contextFromReport({
+    ...report([]),
+    source: where,
+    files: files.map(([path, ranges, ...words]) => ({ path, ranges, commit: sha('a'), words })),
+    ...extra,
+  });
+
+test('a report that says where the lines are keeps the repository, and each range with its commit', () => {
+  const found = located([['src/cartservice/cart.cs', [[12, 14], [30, 30]], 'expiry', 'cart']]);
+  assert.deepEqual(found.source, where);
+  assert.deepEqual(found.touches[0].spots, [
+    { path: 'src/cartservice/cart.cs', from: 12, to: 14, commit: sha('a') },
+    { path: 'src/cartservice/cart.cs', from: 30, to: 30, commit: sha('a') },
+  ]);
+});
+
+test('a direct hit hands the lines on, with the word to look for', () => {
+  const link = codeLink(change, located([['src/cartservice/cart.cs', [[12, 14]], 'expiry', 'cart']]));
+  assert.equal(link.kind, 'direct');
+  assert.deepEqual(link.source, where);
+  assert.deepEqual(link.spots, [{ path: 'src/cartservice/cart.cs', from: 12, to: 14, commit: sha('a') }]);
+  assert.deepEqual(link.focus, ['redis']);
+});
+
+test('a downstream hit looks for the words that tie the caller to the component', () => {
+  const link = codeLink(change, located([['src/checkoutservice/basket.go', [[3, 9]], 'get', 'cart', 'basket']]));
+  assert.equal(link.kind, 'downstream');
+  assert.deepEqual(link.focus, ['cart']);
+});
+
+test('a source that is not on Bitbucket or GitHub is dropped, and so are bad ranges and files without a full commit', () => {
+  const bad = located([['src/cartservice/cart.cs', [[0, 3], [5, 2], [1.5, 2], 'x'], 'cart']], { source: { ...where, host: 'gitlab' } });
+  assert.equal(bad.source, undefined);
+  assert.equal(bad.touches[0].spots, undefined);
+  const some = located([['src/cartservice/cart.cs', [[0, 3], [5, 2], [7, 8]], 'cart']]);
+  assert.deepEqual(some.touches[0].spots, [{ path: 'src/cartservice/cart.cs', from: 7, to: 8, commit: sha('a') }]);
+  const noCommit = contextFromReport({ ...report([]), source: where, files: [{ path: 'src/cartservice/cart.cs', ranges: [[1, 2]], commit: 'main', words: ['cart'] }] });
+  assert.equal(noCommit.touches[0].spots, undefined);
+});
+
+test('without line ranges the link is the same as before', () => {
+  const link = codeLink(change, context([['src/cartservice/cart.cs', 'expiry', 'cart']]));
+  assert.equal('spots' in link, false);
+  assert.equal('source' in link, false);
+});
+
+test('the ranges of a later report are added, newest first, each at its own commit', () => {
+  const first = located([['src/cartservice/a.cs', [[1, 2]], 'cart']]);
+  const second = located([['src/cartservice/a.cs', [[5, 6]], 'cart']], {
+    files: [{ path: 'src/cartservice/a.cs', ranges: [[5, 6]], commit: sha('b'), words: ['cart'] }],
+  });
+  const merged = mergeContext(first, second);
+  assert.deepEqual(merged.touches[0].spots.map((s) => [s.from, s.commit[0]]), [[5, 'b'], [1, 'a']]);
+});
+
+test('a report with no line data keeps what is already known', () => {
+  const known = located([['src/cartservice/a.cs', [[1, 2]], 'cart']]);
+  const merged = mergeContext(known, context([['src/cartservice/b.cs', 'cart']]));
+  assert.deepEqual(merged.source, where);
+  assert.equal(merged.touches[0].spots.length, 1);
 });

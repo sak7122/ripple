@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Frame } from '@forge/react';
 import { events } from '@forge/bridge';
-import { heroOf } from '../core/view.js';
+import { heroHeight, heroOf } from '../core/view.js';
 
 /**
  * The drop-on-a-lake animation at the top of the Ripple page. It is a static
@@ -31,5 +31,5 @@ export function Hero({ changes }) {
     if (scene.current) events.emit('ripple-hero-scene', scene.current);
   }, [signature]);
 
-  return <Frame resource="hero" height="440px" />;
+  return <Frame resource="hero" height={`${heroHeight(globalThis.screen?.availHeight)}px`} />;
 }

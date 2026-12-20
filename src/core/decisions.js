@@ -57,11 +57,33 @@ export function diffDecisions(before, after) {
   return changes;
 }
 
-// Punctuation, case and filler-word edits do not change what was decided.
+// Punctuation, case, word order and filler-word edits do not change what was decided.
 function differs(a, b) {
   const signature = (text) =>
     `${[...terms(text).keys()].sort().join(' ')}|${/\b(no|not|never|without)\b|n't\b/i.test(text)}`;
-  return signature(a) !== signature(b);
+  return signature(a) !== signature(b) || turnsAround(a, b);
+}
+
+// Small words that can be the whole decision when one is swapped for another.
+const OPPOSED = [
+  ['before', 'after'],
+  ['must', 'should', 'may', 'might', 'can', 'could'],
+  ['all', 'some', 'any'],
+];
+
+/** Whether `b` reverses or loosens `a` while using the same significant words. */
+function turnsAround(a, b) {
+  const words = (text) => new Set((text ?? '').toLowerCase().match(/[a-z]+/g) ?? []);
+  const [was, is] = [words(a), words(b)];
+  if (was.has('only') !== is.has('only')) return true;
+  for (const group of OPPOSED) {
+    // Adding or dropping one is usually style ("we should use"). Swapping is not.
+    const [old, next] = [was, is].map((set) => group.filter((word) => set.has(word)).join(' '));
+    if (old && next && old !== next) return true;
+  }
+  const source = (text) => /\bfrom\s+([a-z0-9]+)/i.exec(text ?? '')?.[1].toLowerCase();
+  const [from, now] = [source(a), source(b)];
+  return Boolean(from && now && from !== now);
 }
 
 /** Whether `after` says everything `before` said, and at most adds to it. */
@@ -69,7 +91,7 @@ export function onlyAdds(before, after) {
   const next = terms(after);
   const kept = [...terms(before).keys()].every((key) => next.has(key));
   const was = ruledOut(before);
-  return kept && [...ruledOut(after)].every((key) => was.has(key));
+  return kept && !turnsAround(before, after) && [...ruledOut(after)].every((key) => was.has(key));
 }
 
 const NEGATED = /\b(?:not|never|no longer|instead of|rather than|stop using|without|don['’]t|doesn['’]t|won['’]t)\b([^,.;:!?]*)/gi;
