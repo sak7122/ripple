@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Box, CodeBlock, Inline, Link, Lozenge, Spinner, Stack, Text, xcss } from '@forge/react';
+import { Box, Button, CodeBlock, Inline, Link, Lozenge, Spinner, Stack, Text, xcss } from '@forge/react';
 import { invoke } from '@forge/bridge';
 import { evidenceRows, snippetView } from '../core/why.js';
 
@@ -9,7 +9,34 @@ const note = xcss({
   padding: 'space.150',
 });
 
-/** The code behind a flag, read from Bitbucket when this opens. Nothing is kept. */
+/** One or two plain sentences from a language model on the lines above, only when asked for. Nothing is kept. */
+function Explain({ change, impact }) {
+  const [state, setState] = useState({ status: 'idle' });
+  const ask = () => {
+    setState({ status: 'loading' });
+    invoke('explainCode', { changeId: change.id, issueKey: impact.key })
+      .then((result) => setState(result.answer ? { status: 'done', answer: result.answer } : { status: 'unavailable' }))
+      .catch(() => setState({ status: 'unavailable' }));
+  };
+  if (state.status === 'loading') return <Spinner label="Asking Claude" />;
+  if (state.status === 'done') {
+    return (
+      <Stack space="space.050">
+        <Text weight="bold" size="small" color="color.text.subtle">In plain English</Text>
+        <Text>{state.answer}</Text>
+        <Text size="small" color="color.text.subtle">Written by Claude on Atlassian's Forge LLMs from the lines above. Check it against them.</Text>
+      </Stack>
+    );
+  }
+  return (
+    <Stack space="space.050">
+      <Inline><Button appearance="subtle" onClick={ask}>Explain in plain English</Button></Inline>
+      {state.status === 'unavailable' && <Text size="small" color="color.text.subtle">An explanation is not available right now. The lines above still show where to look.</Text>}
+    </Stack>
+  );
+}
+
+/** The code behind a flag, read from the code host when this opens. Nothing is kept. */
 function Snippets({ change, impact }) {
   const [state, setState] = useState({ status: 'loading' });
   useEffect(() => {
@@ -39,6 +66,7 @@ function Snippets({ change, impact }) {
           </Stack>
         );
       })}
+      {state.snippets.some((snippet) => !snippet.unavailable) && <Explain change={change} impact={impact} />}
     </Stack>
   );
 }

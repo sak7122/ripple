@@ -2,7 +2,7 @@
  * The lines of code behind a flag. A pipeline reports where the work changed a file
  * (host, repository, path, line range, and the commit those line numbers are true at).
  * The host is Bitbucket or GitHub, and the repository must be public.
- * Ripple never stores the code: it reads the lines from Bitbucket when someone opens
+ * Ripple never stores the code: it reads the lines from the code host when someone opens
  * the ticket, and keeps nothing.
  */
 

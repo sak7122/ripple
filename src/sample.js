@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { contextFromReport, SAMPLE_REPO } from './core/code.js';
-import { SAMPLE_COMMIT, SAMPLE_FILES, SAMPLE_SOURCE } from './sample-code.js';
+import { SAMPLE_COMMIT, SAMPLE_SOURCE } from './sample-code.js';
 
 const SPACE_ID = /^\d+$/;
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]*$/;
@@ -8,110 +8,133 @@ const PAGE_ID = /^\d+$/;
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
 
 /**
- * A common incident at scale: a company keeps European customers' personal data in a
- * US region, a transfer ruling lands, and the data has to move. Changing the decision
- * takes one word. The work that already follows it is spread over several teams.
+ * A common incident at scale: a company runs its EU community forum on Discourse, keeps what
+ * members upload in a US region, a transfer ruling lands, and the data has to move. Changing the
+ * decision takes one word. The work that already follows it is spread over several teams, and the
+ * region hides in settings, migrations and defaults that nobody wrote down as "Virginia".
+ * The company and its tickets are made up. The code is real Discourse at one pinned commit.
  */
 export const SAMPLE = {
-  title: 'EU customer data residency',
+  title: 'EU community data residency',
   intro: [
-    'Personal data of our European customers is covered by GDPR. In 2023 Meta was fined 1.2 billion euros for moving this kind of data to the United States.',
-    'Every team that stores, copies or reads EU customer data builds against the decision below.',
+    'Our EU community forum runs on Discourse. What members post, upload and back up is personal data covered by GDPR. In 2023 Meta was fined 1.2 billion euros for moving this kind of data to the United States.',
+    'Every team that stores, copies or reads that data builds against the decision below.',
   ],
-  before: 'Store EU customer data in AWS Virginia',
-  after: 'Store EU customer data in AWS Frankfurt',
+  before: 'Store community data in AWS us-east-1 (Virginia)',
+  after: 'Store community data in AWS eu-central-1 (Frankfurt)',
   // A word that every issue Ripple should flag contains, to tell when Jira search has caught up.
-  indexedBy: 'customer',
+  indexedBy: 'forum',
   issues: [
+    // The real migration that sets a blank S3 region to us-east-1 runs on every fresh install.
     {
-      summary: 'Save new EU customer signups to AWS Virginia',
-      text: 'The new signup form writes name, email and address of every EU customer to the main database in AWS Virginia, as agreed on the decision page.',
+      summary: 'Set up the new EU community forum',
+      text: 'Fresh install of the forum from the standard image for our EU members. Run the database migrations, create the admin account and hand over to the community team.',
       linked: true,
       flagged: true,
-      code: { stage: 'review', file: 'sample/signup/save-profile.js', words: ['signup', 'profile'] },
+      code: {
+        stage: 'review',
+        file: 'db/migrate/20150525151759_set_default_s3_region.rb',
+        words: ['install', 'migration'],
+        ranges: [[7, 8]],
+      },
+    },
+    // Never names a region. The default sits in a settings file of more than five thousand lines.
+    {
+      summary: 'Let members attach images and files in the EU forum',
+      text: 'Store avatars, screenshots and attachments in our own bucket, not on the app servers. Switch on S3 uploads and give the forum the bucket name.',
+      flagged: true,
+      code: {
+        stage: 'live',
+        environment: 'Production',
+        file: 'config/site_settings.yml',
+        words: ['upload', 's3'],
+        ranges: [[2709, 2710]],
+      },
+    },
+    // Posts leave for an AI model in a US region, chosen by a preset.
+    {
+      summary: 'Semantic search for the support forum',
+      text: 'Members of the community should find answers by meaning, not only by keywords. Turn on the AI embeddings feature and index every public topic of the forum.',
+      flagged: true,
+      code: {
+        stage: 'deployed',
+        environment: 'Staging',
+        file: 'plugins/discourse-ai/app/models/embedding_definition.rb',
+        words: ['search', 'embedding'],
+        ranges: [[71, 73]],
+      },
+    },
+    // Does not choose a region. It builds its connection from the setting that does.
+    // Every flagged ticket shares a word with the decision (here "community" or "data"), or Jira's
+    // text search would never offer it to Ripple.
+    {
+      summary: 'Nightly backup of the forum to S3',
+      text: 'Full backup of the community data in the forum, database and uploads, every night at 02:00, kept for 30 days.',
+      flagged: true,
+      code: {
+        stage: 'merged',
+        file: 'lib/backup_restore/s3_backup_store.rb',
+        words: ['backup', 's3'],
+        ranges: [[12, 12], [17, 17]],
+      },
     },
     {
-      summary: 'Nightly backup of EU customer data',
-      text: 'Copies all 4.2 million EU customer records to an S3 bucket in AWS Virginia at 02:00 every night.',
+      summary: 'Resize images before the forum stores them',
+      text: 'Large screenshots slow down the topic pages. Shrink anything over 2 MB before it is saved.',
       flagged: true,
-      code: { stage: 'live', environment: 'Production', file: 'sample/backups/nightly.js', words: ['backup'] },
-    },
-    {
-      summary: 'Store EU customer invoices for the new billing service',
-      text: 'Invoices carry the name and home address of the customer. The billing service keeps them in AWS Virginia. Release is planned for Friday.',
-      flagged: true,
-      code: { stage: 'deployed', environment: 'Staging', file: 'sample/billing/invoices.js', words: ['invoice'] },
-    },
-    {
-      summary: 'Send EU customer activity to the analytics warehouse',
-      text: 'Hourly export of EU customer activity to our data warehouse in AWS Virginia, for the growth dashboards.',
-      flagged: true,
-      code: { stage: 'merged', file: 'sample/analytics/export.js', words: ['export', 'activity'] },
-    },
-    // Never names the region. Only its code gives it away: it reads from the database that moves.
-    {
-      summary: 'Show order history in the support dashboard',
-      text: 'Support agents should see the past orders of an EU customer as soon as they open a chat.',
-      flagged: true,
-      code: { stage: 'live', environment: 'Production', file: 'sample/support/order-history.js', words: ['customer', 'order'], find: 'database' },
+      code: {
+        stage: 'live',
+        environment: 'Production',
+        file: 'lib/file_store/s3_store.rb',
+        words: ['image', 's3'],
+        ranges: [[22, 30]],
+      },
     },
     // No code at all. A promise about to be made in writing.
     {
-      summary: 'Answer the security questionnaire from our largest bank customer',
-      text: 'Question 14 asks where we store EU customer data. Draft answer: AWS Virginia. Due back to the bank on Monday.',
+      summary: 'Answer the data-processing questionnaire from our largest enterprise customer',
+      text: 'Question 14 asks where the forum stores EU community data. Draft answer: AWS us-east-1. Due back to the customer on Monday.',
       flagged: true,
     },
     // Says nothing about the decision, but cannot ship until the first issue does.
     {
-      summary: 'Launch in Germany on 15 January',
-      text: 'Press release, paid campaign and onboarding emails. Starts as soon as signup is ready.',
+      summary: 'Open the EU community on 15 January',
+      text: 'Announcement, welcome emails and moderator onboarding for the forum. Starts as soon as the new forum is set up.',
       blockedBy: 0,
     },
     // Names the old region and has nothing to do with personal data. A keyword search would flag it.
     {
-      summary: 'Move product photos to a CDN in Virginia',
-      text: 'Product photos load slowly for shoppers on the US east coast.',
+      summary: 'Move docs images to a CDN in Virginia',
+      text: 'Pages of the public docs load slowly for readers on the US east coast.',
     },
   ],
 };
 
-// What a pipeline would have reported for an issue's code, made up for the sample and named so.
-const stored = (path) => ({ paths: [path], uses: ['virginia'], about: ['eu', 'customer', 'data'] });
+// What a pipeline would have reported for each component, made up for the sample and named so.
+// A team keeps this in a ripple.json next to its code. It says which parts use the old region
+// (here written as the region code, as the decision words it) and which parts only call them.
+const uses = (...paths) => ({ paths, uses: ['us-east-1'], about: ['community', 'data'] });
 const SAMPLE_MAP = {
   components: {
-    'signup-service (sample)': stored('sample/signup/'),
-    'backup-job (sample)': stored('sample/backups/'),
-    'billing-service (sample)': stored('sample/billing/'),
-    'analytics-export (sample)': stored('sample/analytics/'),
-    'customer-db (sample)': stored('sample/customer-db/'),
-    'support-dashboard (sample)': { paths: ['sample/support/'], uses: [], about: ['support'], calls: ['customer-db (sample)'] },
+    'fresh-install (sample)': uses('db/migrate/'),
+    'forum-settings (sample)': uses('config/site_settings.yml'),
+    'ai-embeddings (sample)': uses('plugins/discourse-ai/'),
+    'upload-storage (sample)': { paths: ['lib/s3_helper.rb'], uses: ['us-east-1'], about: ['community', 'data', 's3'] },
+    'backup-store (sample)': { paths: ['lib/backup_restore/'], uses: [], about: ['backup'], calls: ['upload-storage (sample)'] },
+    'image-pipeline (sample)': { paths: ['lib/file_store/'], uses: [], about: ['image'], calls: ['upload-storage (sample)'] },
   },
 };
 
-// What a pipeline reports as the changed lines: here, the lines of the public sample repository that
-// match, grouped into ranges. The support ticket never names the region, so its lines are the ones
-// that read from the shared database.
-const OLD_REGION = /virginia/i;
-const SHARED_DATABASE = /customerDb\.query/;
-function rangesIn(file, pattern) {
-  const ranges = [];
-  for (const [index, line] of SAMPLE_FILES[file].split('\n').entries()) {
-    if (!pattern.test(line)) continue;
-    const last = ranges.at(-1);
-    if (last && last[1] === index) last[1] = index + 1;
-    else ranges.push([index + 1, index + 1]);
-  }
-  return ranges;
-}
-
-const sampleCode = ({ stage, environment = '', file, words, find }) =>
+// What a pipeline reports as the changed lines of the pull request: here, the lines of the public
+// Discourse repository that carry the region, or build the connection from the setting that holds it.
+const sampleCode = ({ stage, environment = '', file, words, ranges }) =>
   contextFromReport({
     repo: SAMPLE_REPO,
     source: SAMPLE_SOURCE,
     stage,
     environment,
     map: SAMPLE_MAP,
-    files: [{ path: file, words, ranges: rangesIn(file, find === 'database' ? SHARED_DATABASE : OLD_REGION), commit: SAMPLE_COMMIT }],
+    files: [{ path: file, words, ranges, commit: SAMPLE_COMMIT }],
   });
 
 const paragraph = (content) => ({ type: 'paragraph', content });
@@ -129,7 +152,7 @@ function pageDoc(decisionId, decision) {
         attrs: { localId: randomUUID() },
         content: [{ type: 'decisionItem', attrs: { localId: decisionId, state: 'DECIDED' }, content: [text(decision)] }],
       },
-      paragraph([text('Sample data from Ripple. The company, its tickets and their code are made up.', [{ type: 'em' }])]),
+      paragraph([text('Sample data from Ripple. The company and its tickets are made up. The code is real: Discourse (GPL-2.0), github.com/discourse/discourse.', [{ type: 'em' }])]),
     ],
   };
 }

@@ -18,6 +18,13 @@ app:
       - impact-analysis
 
 modules:
+  # Claude, hosted by Atlassian, to explain the lines of code behind a flag in plain English.
+  # It only explains: which tickets are flagged is decided by rules (see src/core/explain.js).
+  llm:
+    - key: ripple-llm
+      model:
+        - claude
+
   trigger:
     - key: page-updated-trigger
       function: page-updated

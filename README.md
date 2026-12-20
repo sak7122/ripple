@@ -68,29 +68,40 @@ When a ticket has code behind it, **Why Ripple flagged it** shows the lines them
 repository, the commit each file's line numbers are true at and the changed line ranges. Ripple stores only those
 (never the code): it reads the lines from the public repository when someone opens the ticket, as a plain request
 to `api.bitbucket.org` (Bitbucket) or `raw.githubusercontent.com` (GitHub), and shows them to that person.
-The sample data points at a public GitHub repository, [sak7122/ripple-sample-repo](https://github.com/sak7122/ripple-sample-repo),
-and falls back to a bundled copy if GitHub cannot be reached. Lines are redacted if they look like a secret.
+The sample data points at real code: the public [Discourse](https://github.com/discourse/discourse) repository (GPL-2.0),
+at one pinned commit. If GitHub cannot be reached it shows a small bundled excerpt of those lines. Lines are redacted if
+they look like a secret.
+
+Under the lines, **Explain in plain English** asks Claude (Haiku 5.5, hosted by Atlassian through Forge LLMs, the `llm`
+module) to say in a sentence or two where those lines depend on what the decision drops. A region code such as
+`us-east-1` is read as AWS Virginia. The model only explains. Which tickets are flagged is still decided by rules, so a
+slow, switched-off or wrong model never changes a flag. The lines are sent to the model as data it is told never to obey,
+the answer is cleaned to plain text, nothing is stored, and a failed or cut-off answer shows nothing but a short note.
+Usage is billed to the app's developer.
 
 Because of that outbound request the app declares those two domains under `permissions.external.fetch.backend`,
 and so is **not** eligible for Runs on Atlassian (`forge eligibility`: "App is egressing data"). Private
 repositories are not read yet.
 
 To see it work without writing your own decision, open the **Ripple** page in Confluence and press
-**Try with sample data**. It builds a common incident at scale as you: a company stores European customers' data
-in AWS Virginia and has to move it to Frankfurt. You get a decision page and eight Jira issues. Press
-**Change the decision**, or edit the one word on the page yourself and publish. Ripple flags six issues:
+**Try with sample data**. It builds a common incident at scale as you: a company runs its EU community forum on
+Discourse and keeps what members upload in AWS us-east-1 (Virginia). It has to move to eu-central-1 (Frankfurt).
+You get a decision page and eight Jira issues. The company and the tickets are made up. The code is real Discourse code
+that the tickets point at. Press **Change the decision**, or edit the decision on the page yourself and publish.
+Ripple flags six issues. Four never name the region, and the lines that give them away are easy to miss:
 
-| Issue | Code (sample data, no pipeline needed) | What Ripple says |
+| Issue | Where the old region hides (real Discourse lines) | What Ripple says |
 | --- | --- | --- |
-| Save new EU customer signups to AWS Virginia | open pull request | Hold the merge |
-| Nightly backup of EU customer data | in production | Plan a migration |
-| Store EU customer invoices for the new billing service | on staging | Do not promote |
-| Send EU customer activity to the analytics warehouse | merged | Plan a follow-up |
-| Show order history in the support dashboard (never names Virginia) | in production, reads from the database that moves | Add to the migration test plan |
-| Answer the security questionnaire from our largest bank customer | none | Read the ticket |
+| Set up the new EU community forum (open pull request) | `db/migrate/20150525151759_set_default_s3_region.rb`: a migration that sets a blank region to `us-east-1` on every fresh install | Hold the merge |
+| Let members attach images and files in the EU forum (in production) | `config/site_settings.yml:2710`: the `s3_region` default, in a settings file of 5,139 lines | Plan a migration |
+| Semantic search for the support forum (on staging) | `plugins/discourse-ai/.../embedding_definition.rb:72`: the AI embeddings preset sends posts to `us-east-1` | Do not promote |
+| Nightly backup of the forum to S3 (merged) | `lib/backup_restore/s3_backup_store.rb:12`: builds its connection from the setting above, never names a region | Re-test after the change |
+| Resize images before the forum stores them (in production) | `lib/file_store/s3_store.rb`: the same, through the shared S3 helper | Add to the migration test plan |
+| Answer the data-processing questionnaire from our largest enterprise customer | none (the draft answer says us-east-1) | Read the ticket |
 
-It leaves *Move product photos to a CDN in Virginia* alone, which a keyword search would flag. *Launch in Germany
-on 15 January* is blocked by the signup issue, so it appears in that issue's blast radius.
+It leaves *Move docs images to a CDN in Virginia* alone, which a keyword search would flag. *Open the EU community on
+15 January* is blocked by the setup issue, so it appears in that issue's blast radius. The component map ("this part
+uses us-east-1, that part calls it") is made up for the sample, as a team's `ripple.json` would hold it.
 
 The Ripple Rovo agent and two actions (also exposed through `rovo:mcp`) answer questions about the same data.
 

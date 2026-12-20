@@ -27,7 +27,7 @@ const clip = (value) => String(value).slice(0, MAX_TEXT);
 const keysOf = (words) => [...terms(list(words).join(' ')).keys()];
 const union = (a, b, max) => [...new Set([...a, ...b])].slice(0, max);
 
-// Where lines changed, not what they say: a path and a line range, read back from Bitbucket on demand.
+// Where lines changed, not what they say: a path and a line range, read back from the code host on demand.
 // Each range is true at the commit that changed it, so it carries that commit. Newest first.
 const spotKey = (s) => `${s.path}:${s.from}-${s.to}@${s.commit}`;
 const joinSpots = (fresh = [], old = []) => {

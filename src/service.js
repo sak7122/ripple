@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { diffDecisions, extractDecisions, onlyAdds, withDecisionFrom } from './core/decisions.js';
 import { codeLink } from './core/code.js';
 import { apiUrl, snippetsFor } from './core/snippet.js';
+import { cleanAnswer, explainPrompt, textOf } from './core/explain.js';
 import { followUpFor } from './core/comment.js';
 import { candidateQueries, evidenceFor, rankImpacts, scoreIssue } from './core/matcher.js';
 import { decide as decideAction } from './core/verdict.js';
@@ -43,7 +44,7 @@ const fingerprint = (text) => createHash('sha256').update(text).digest('hex').sl
  * issues themselves, where both can read them. Only references are stored there:
  * decision text is read from Confluence as the person looking at it.
  */
-export function createService({ api, store, demoPages = [], now = () => new Date().toISOString(), log = console.warn, load }) {
+export function createService({ api, store, demoPages = [], now = () => new Date().toISOString(), log = console.warn, load, llm }) {
   /** Compares a page with the last version Ripple saw and records the impact. */
   async function analyzePage(pageId) {
     const page = await api.getPage(pageId);
@@ -426,7 +427,7 @@ export function createService({ api, store, demoPages = [], now = () => new Date
    * pipeline reported, and never from anything the browser sends beyond the ticket and change.
    * Nothing is stored. The public sample repository falls back to a bundled copy.
    */
-  async function codeFor({ changeId, issueKey }) {
+  async function readCode({ changeId, issueKey }) {
     if (!ISSUE_KEY.test(issueKey ?? '')) throw new Error('Unknown issue');
     const issue = await api.userIssue(issueKey);
     if (!issue) throw new Error('You do not have access to this');
@@ -436,8 +437,8 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     if (!details) throw new Error('You do not have access to this');
 
     const link = judge(details, issue.code).code;
-    if (!link?.source || !link.spots?.length || !load) return { snippets: [] };
-    // The public sample repository's files ship with Ripple, for when Bitbucket cannot be reached.
+    if (!link?.source || !link.spots?.length || !load) return { snippets: [], details, link };
+    // The public sample repository's files ship with Ripple, for when GitHub cannot be reached.
     const isSample = link.source.host === SAMPLE_SOURCE.host && link.source.repo === SAMPLE_SOURCE.repo;
     const fromBundle = new Set();
     const read = async (url) => {
@@ -452,7 +453,31 @@ export function createService({ api, store, demoPages = [], now = () => new Date
       }
     };
     const snippets = await snippetsFor({ source: link.source, spots: link.spots, focus: link.focus, load: read });
-    return { snippets: snippets.map((s) => (fromBundle.has(apiUrl(link.source, s.path, s.commit)) ? { ...s, bundled: true } : s)) };
+    return { snippets: snippets.map((s) => (fromBundle.has(apiUrl(link.source, s.path, s.commit)) ? { ...s, bundled: true } : s)), details, link };
+  }
+
+  async function codeFor(request) {
+    const { snippets } = await readCode(request);
+    return { snippets };
+  }
+
+  /**
+   * A plain-English sentence or two on where the lines depend on what the decision drops, from a
+   * language model. It only explains: what is flagged is decided by rules. Asked as the viewer,
+   * kept nowhere, and never an error for the page: no model, no lines or a failed call all come
+   * back as `unavailable`.
+   */
+  async function explainCode(request) {
+    const { snippets, details, link } = await readCode(request);
+    const prompt = llm && explainPrompt({ before: details?.before, after: details?.after, code: link, snippets });
+    if (!prompt) return { unavailable: true };
+    try {
+      const answer = cleanAnswer(textOf(await llm(prompt)));
+      return answer ? { answer } : { unavailable: true };
+    } catch (error) {
+      log(`Could not explain ${request.issueKey}: ${error.message}`);
+      return { unavailable: true };
+    }
   }
 
   /**
@@ -519,5 +544,5 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     await store.saveImpacted(pageId, decisionId, []);
   }
 
-  return { analyzePage, checkIssue, listForViewer, bannerFor, decide, followUp, codeFor, preview, reset };
+  return { analyzePage, checkIssue, listForViewer, bannerFor, decide, followUp, codeFor, explainCode, preview, reset };
 }

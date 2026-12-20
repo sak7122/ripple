@@ -78,7 +78,7 @@ export function WhatIf() {
           <Label labelFor="ripple-whatif-before">The decision today</Label>
           <Textfield
             id="ripple-whatif-before"
-            placeholder="Store EU customer data in AWS Virginia"
+            placeholder="Store community data in AWS us-east-1 (Virginia)"
             value={before}
             onChange={(e) => setBefore(e.target.value)}
           />
@@ -87,7 +87,7 @@ export function WhatIf() {
           <Label labelFor="ripple-whatif-after">What if it said (leave empty to drop the decision)</Label>
           <Textfield
             id="ripple-whatif-after"
-            placeholder="Store EU customer data in AWS Frankfurt"
+            placeholder="Store community data in AWS eu-central-1 (Frankfurt)"
             value={after}
             onChange={(e) => setAfter(e.target.value)}
           />

@@ -72,7 +72,7 @@ function setup() {
 
 /** An open issue that was already on the site and matches the sample decision. */
 function addBystander(state, key, region = 'Virginia') {
-  state.issues.set(key, { summary: `Store EU customer data exports in AWS ${region}`, status: { name: 'To Do' } });
+  state.issues.set(key, { summary: `Store community data exports in AWS ${region}`, status: { name: 'To Do' } });
 }
 
 const FLAGGED = ['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4', 'PAY-5', 'PAY-6'];
@@ -92,7 +92,7 @@ test('the sample flags the six issues that depend on where the data is kept, and
   assert.ok(seen.impacts.find((i) => i.key === 'PAY-1').evidence.includes('Links to the decision page'));
 });
 
-test('a ticket that names the old region but holds no customer data is left alone', async () => {
+test('a ticket that names the old region but holds no community data is left alone', async () => {
   const { sample, state } = setup();
   const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
   assert.match(state.issues.get('PAY-8').summary, /Virginia/);
@@ -103,11 +103,17 @@ test('a ticket that names the old region but holds no customer data is left alon
 test('a ticket that never names the old region is flagged through its code', async () => {
   const { sample, service, state } = setup();
   const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
-  assert.doesNotMatch(JSON.stringify(state.issues.get('PAY-5')), /Virginia/i);
+  for (const key of ['PAY-2', 'PAY-3', 'PAY-4', 'PAY-5']) {
+    assert.doesNotMatch(JSON.stringify(state.issues.get(key)), /Virginia|us-east-1/i, `${key} names no region`);
+  }
   await sample.change({ pageId });
   const [seen] = await service.listForViewer();
-  const found = seen.impacts.find((i) => i.key === 'PAY-5');
-  assert.deepEqual(found.code.path, ['support-dashboard (sample)', 'customer-db (sample)', 'virginia']);
+  const byKey = (key) => seen.impacts.find((i) => i.key === key).code.path;
+  // Straight to the code that holds the region.
+  assert.deepEqual(byKey('PAY-2'), ['forum-settings (sample)', 'us-east-1']);
+  // Through the code it calls: backups and image storage build their connection from the region setting.
+  assert.deepEqual(byKey('PAY-4'), ['backup-store (sample)', 'upload-storage (sample)', 'us-east-1']);
+  assert.deepEqual(byKey('PAY-5'), ['image-pipeline (sample)', 'upload-storage (sample)', 'us-east-1']);
 });
 
 test('the sample never flags issues it did not create', async () => {
@@ -129,7 +135,7 @@ test('a later edit of a sample page stays limited to its own issues', async () =
 
   const current = page(pageId);
   const doc = structuredClone(current.doc);
-  doc.content.find((node) => node.type === 'decisionList').content[0].content[0].text = 'Store EU customer data in AWS Dublin';
+  doc.content.find((node) => node.type === 'decisionList').content[0].content[0].text = 'Store community data in AWS Dublin';
   await api.updateUserPage(pageId, { version: current.version + 1, doc });
   const changes = await service.analyzePage(pageId);
 
@@ -167,14 +173,14 @@ test('waits until every issue it expects to flag can be found', async () => {
 test('the decision page is named after the decision, with nothing added', async () => {
   const { sample } = setup();
   const { title } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
-  assert.equal(title, 'EU customer data residency');
+  assert.equal(title, 'EU community data residency');
 });
 
 test('a second sample in the same space gets a title of its own', async () => {
   const { sample } = setup();
   await sample.load({ spaceId: '7', projectKey: 'PAY' });
   const second = await sample.load({ spaceId: '7', projectKey: 'PAY' });
-  assert.match(second.title, /^EU customer data residency \(Ripple sample \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\)$/);
+  assert.match(second.title, /^EU community data residency \(Ripple sample \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\)$/);
 });
 
 test('only edits a page the sample made, and only once', async () => {
@@ -218,13 +224,14 @@ test('a judge sees what Ripple says about code, without connecting a code host',
     'PAY-1': 'Hold the merge',
     'PAY-2': 'Plan a migration',
     'PAY-3': 'Do not promote',
-    'PAY-4': 'Plan a follow-up',
+    'PAY-4': 'Re-test after the change',
     'PAY-5': 'Add to the migration test plan',
     'PAY-6': 'Read the ticket',
   });
 });
 
-test('the made-up code is labelled as sample wherever it is shown', async () => {
+test('the made-up component map is labelled as sample wherever it is shown', async () => {
+  const { SAMPLE_FILES } = await import('../src/sample-code.js');
   const { sample, service } = setup();
   const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
   await sample.change({ pageId });
@@ -233,7 +240,7 @@ test('the made-up code is labelled as sample wherever it is shown', async () => 
   assert.equal(withCode.length, 5);
   for (const impact of withCode) {
     assert.match(impact.code.path[0], /\(sample\)/);
-    assert.ok(impact.code.files.every((file) => file.startsWith('sample/')));
+    assert.ok(impact.code.files.every((file) => file in SAMPLE_FILES), 'every file is one of the real Discourse files the sample points at');
   }
 });
 
@@ -247,8 +254,8 @@ test('the sample still works where Ripple cannot save code data', async () => {
   const { sample, state } = setup();
   state.failCode = true;
   const { pageId } = await sample.load({ spaceId: '7', projectKey: 'PAY' });
-  // Without code, the issue that never names the old region cannot be found.
-  assert.deepEqual((await sample.change({ pageId })).found, ['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4', 'PAY-6']);
+  // Without code, only the issue linked to the page and the one that names the region are found.
+  assert.deepEqual((await sample.change({ pageId })).found, ['PAY-1', 'PAY-6']);
 });
 
 test('each sample ticket points at the lines in the public sample repository that mention the old region', async () => {
@@ -268,5 +275,16 @@ test('each sample ticket points at the lines in the public sample repository tha
       const shown = lines.slice(spot.from - 1, spot.to).join('\n').toLowerCase();
       assert.ok(asked.some((w) => shown.includes(w)), `${spot.path}:${spot.from} mentions ${asked}`);
     }
+  }
+});
+
+test('every flagged sample ticket shares a word with the decision, or Jira search would never offer it', async () => {
+  const { terms } = await import('../src/core/text.js');
+  const { changedTerms } = await import('../src/core/decisions.js');
+  const { removed, kept } = changedTerms({ before: SAMPLE.before, after: SAMPLE.after });
+  const shared = new Set([...removed, ...kept].map((t) => t.key));
+  for (const issue of SAMPLE.issues.filter((i) => i.flagged)) {
+    const words = [...terms(`${issue.summary} ${issue.text}`).keys()];
+    assert.ok(words.some((w) => shared.has(w)), `"${issue.summary}" shares no word with the decision`);
   }
 });

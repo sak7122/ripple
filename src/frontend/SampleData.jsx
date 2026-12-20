@@ -81,7 +81,7 @@ export function SampleData({ onChanged }) {
           <Stack space="space.100">
             <Text>
               {missingTargets(targets)
-                ?? 'A company keeps European customer data in the US and has to move it. Ripple will make the decision page in the space you pick and eight tickets in the project you pick, as you. You can delete them afterwards.'}
+                ?? 'A company runs its EU community forum on Discourse and keeps what members upload in the US. It has to move it. Ripple will make the decision page in the space you pick and eight tickets in the project you pick, as you. The tickets are made up. The code they point at is real Discourse code, read from GitHub. You can delete them afterwards.'}
             </Text>
             <Label labelFor="ripple-sample-space">Confluence space</Label>
             <Select inputId="ripple-sample-space" options={targets.spaces} value={space} onChange={setSpace} />

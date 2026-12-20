@@ -677,7 +677,7 @@ test('a ticket caught later stays flagged when the sample decision is reworded',
 });
 
 /** A flagged ticket in production, and a Jira that records what is created in it. */
-async function migrating({ failLink = false, located, load } = {}) {
+async function migrating({ failLink = false, located, load, explain } = {}) {
   const texts = { 1: 'Store shopping carts in Redis', 2: 'Store shopping carts in PostgreSQL' };
   const state = { current: 2, created: [], links: [], hidden: false, pageHidden: false };
   const properties = new Map();
@@ -717,7 +717,7 @@ async function migrating({ failLink = false, located, load } = {}) {
     saveImpacted: async () => {},
     getSample: async () => undefined,
   };
-  const service = createService({ api, store, log: () => {}, load });
+  const service = createService({ api, store, log: () => {}, load, llm: explain });
   const [{ changeId }] = await service.analyzePage('7');
   const edit = async (text) => {
     state.current += 1;
@@ -876,16 +876,16 @@ test('a malformed request reads nothing', async () => {
   await assert.rejects(service.codeFor({ changeId: 'nope', issueKey: 'OB-2' }), /changed again/);
 });
 
-test('when Bitbucket cannot be reached the sample still shows its bundled lines, labelled', async () => {
+test('when GitHub cannot be reached the sample still shows its bundled lines, labelled', async () => {
   const { SAMPLE_SOURCE, SAMPLE_COMMIT } = await import('../src/sample-code.js');
   const sampleWhere = {
     source: SAMPLE_SOURCE,
-    spots: [{ path: 'sample/signup/save-profile.js', from: 9, to: 9, commit: SAMPLE_COMMIT }],
+    spots: [{ path: 'config/site_settings.yml', from: 2710, to: 2710, commit: SAMPLE_COMMIT }],
   };
   const { service, changeId } = await migrating({ located: sampleWhere, load: async () => { throw new Error('HTTP 503'); } });
   const { snippets } = await service.codeFor({ changeId, issueKey: 'OB-2' });
   assert.equal(snippets[0].bundled, true);
-  assert.ok(snippets[0].lines.some((l) => l.n === 9));
+  assert.ok(snippets[0].lines.some((l) => l.n === 2710 && l.text.includes('us-east-1')));
 });
 
 test('another repository that cannot be reached is reported as unavailable, never as sample code', async () => {
@@ -897,10 +897,61 @@ test('another repository that cannot be reached is reported as unavailable, neve
 
 test('the bundled sample lines are used only for the sample repository on its own host', async () => {
   const { SAMPLE_SOURCE, SAMPLE_COMMIT } = await import('../src/sample-code.js');
-  const spots = [{ path: 'sample/signup/save-profile.js', from: 9, to: 9, commit: SAMPLE_COMMIT }];
+  const spots = [{ path: 'config/site_settings.yml', from: 2710, to: 2710, commit: SAMPLE_COMMIT }];
   const other = SAMPLE_SOURCE.host === 'github' ? 'bitbucket' : 'github';
   const { service, changeId } = await migrating({ located: { source: { ...SAMPLE_SOURCE, host: other }, spots }, load: async () => { throw new Error('HTTP 404'); } });
   const { snippets } = await service.codeFor({ changeId, issueKey: 'OB-2' });
   assert.equal(snippets[0].unavailable, true);
   assert.equal(snippets[0].bundled, undefined);
+});
+
+const said = (text) => ({ choices: [{ message: { content: text } }] });
+
+test('the explanation is asked for as the viewer, from the lines and the decision, and shown as plain text', async () => {
+  const asked = [];
+  const { service, changeId } = await migrating({
+    located: where,
+    load: async () => goFile,
+    explain: async (prompt) => (asked.push(prompt), said('The cart is kept in [Redis](https://x.example) by default.')),
+  });
+  const result = await service.explainCode({ changeId, issueKey: 'OB-2' });
+  assert.deepEqual(result, { answer: 'The cart is kept in Redis by default.' });
+  assert.equal(asked.length, 1);
+  assert.match(asked[0].user, /Store shopping carts in Redis/);
+  assert.match(asked[0].user, /Store shopping carts in PostgreSQL/);
+  assert.match(asked[0].user, /2 \| var store = "redis"/);
+});
+
+test('a model that fails, runs out of quota or answers nothing never breaks the page', async () => {
+  for (const explain of [async () => { throw new Error('429 FORGE_LLMS_USAGE_QUOTA_EXCEEDED'); }, async () => said('   ')]) {
+    const { service, changeId } = await migrating({ located: where, load: async () => goFile, explain });
+    assert.deepEqual(await service.explainCode({ changeId, issueKey: 'OB-2' }), { unavailable: true });
+  }
+});
+
+test('with no model wired in, or no lines to read, the model is never called', async () => {
+  let calls = 0;
+  const explain = async () => (calls++, said('x'));
+  const off = await migrating({ located: where, load: async () => goFile });
+  assert.deepEqual(await off.service.explainCode({ changeId: off.changeId, issueKey: 'OB-2' }), { unavailable: true });
+  const noLines = await migrating({ explain });
+  assert.deepEqual(await noLines.service.explainCode({ changeId: noLines.changeId, issueKey: 'OB-2' }), { unavailable: true });
+  const unreadable = await migrating({ located: where, load: async () => { throw new Error('HTTP 404'); }, explain });
+  assert.deepEqual(await unreadable.service.explainCode({ changeId: unreadable.changeId, issueKey: 'OB-2' }), { unavailable: true });
+  assert.equal(calls, 0);
+});
+
+test('someone who cannot see the ticket gets no explanation, and the model is not called', async () => {
+  let calls = 0;
+  const { service, state, changeId } = await migrating({ located: where, load: async () => goFile, explain: async () => (calls++, said('x')) });
+  state.hidden = true;
+  await assert.rejects(service.explainCode({ changeId, issueKey: 'OB-2' }), /access/);
+  await assert.rejects(service.explainCode({ changeId, issueKey: '../x' }), /Unknown issue/);
+  assert.equal(calls, 0);
+});
+
+test('an answer the model ran out of room for is never shown half finished', async () => {
+  const cut = { choices: [{ finish_reason: 'max_tokens', message: { content: 'The s3_region setting defaults to "us-east' } }] };
+  const { service, changeId } = await migrating({ located: where, load: async () => goFile, explain: async () => cut });
+  assert.deepEqual(await service.explainCode({ changeId, issueKey: 'OB-2' }), { unavailable: true });
 });

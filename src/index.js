@@ -1,4 +1,5 @@
 import forge from '@forge/api';
+import { chat } from '@forge/llm';
 import Resolver from '@forge/resolver';
 import { atlassian } from './atlassian.js';
 import { blastForIssue, createBlastRadius } from './core/blast.js';
@@ -31,7 +32,21 @@ async function loadSource(url) {
   }
 }
 
-const service = createService({ api: atlassian, store, demoPages, load: loadSource });
+// Atlassian-hosted Claude through Forge LLMs, to explain lines of code in plain English. It only
+// explains: which tickets are flagged is decided by rules. Cheapest tier, a short answer, no sampling options.
+const EXPLAIN_MODEL = 'claude-haiku-5-5';
+const llm = ({ system, user }) =>
+  chat({
+    model: EXPLAIN_MODEL,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+    // The model thinks before it writes and the thinking counts, so this is far more than the answer needs.
+    max_completion_tokens: 1500,
+  });
+
+const service = createService({ api: atlassian, store, demoPages, load: loadSource, llm });
 const sample = createSample({ api: atlassian, store, service });
 const resolver = new Resolver();
 
@@ -43,6 +58,7 @@ resolver.define('decide', (req) => service.decide(req.payload));
 resolver.define('followUp', (req) => service.followUp(req.payload));
 // Only the ticket and the change come from the browser. Where the code is comes from what was stored.
 resolver.define('codeFor', (req) => service.codeFor({ changeId: req.payload?.changeId, issueKey: req.payload?.issueKey }));
+resolver.define('explainCode', (req) => service.explainCode({ changeId: req.payload?.changeId, issueKey: req.payload?.issueKey }));
 // The page ID comes from Forge's context, like the issue key.
 resolver.define('pageBanner', (req) => service.bannerFor(req.context.extension?.content?.id));
 resolver.define('resetDemo', (req) => {
