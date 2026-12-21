@@ -955,3 +955,52 @@ test('an answer the model ran out of room for is never shown half finished', asy
   const { service, changeId } = await migrating({ located: where, load: async () => goFile, explain: async () => cut });
   assert.deepEqual(await service.explainCode({ changeId, issueKey: 'OB-2' }), { unavailable: true });
 });
+
+test('the agent gets the decision, the chain and the numbered lines for a ticket, as the viewer', async () => {
+  const { service } = await migrating({ located: where, load: async () => goFile });
+  const result = await service.codeForIssue({ issueKey: 'OB-2' });
+  assert.equal(result.issueKey, 'OB-2');
+  assert.equal(result.changes.length, 1);
+  const [change] = result.changes;
+  assert.match(change.before, /Redis/);
+  assert.match(change.after, /PostgreSQL/);
+  assert.ok(change.chain.includes('->'));
+  assert.ok(change.files.length >= 1);
+  const [file] = change.files;
+  assert.ok(file.path && file.url);
+  assert.ok(file.lines.some((line) => /^2 \| var store = "redis"/.test(line)));
+});
+
+test('a ticket with no readable lines still answers, with a reason and no lines', async () => {
+  const none = await migrating();
+  const empty = await none.service.codeForIssue({ issueKey: 'OB-2' });
+  assert.deepEqual(empty.changes.flatMap((c) => c.files), []);
+  assert.match(empty.note, /no code lines/i);
+  const down = await migrating({ located: where, load: async () => { throw new Error('HTTP 404'); } });
+  const result = await down.service.codeForIssue({ issueKey: 'OB-2' });
+  assert.deepEqual(result.changes.flatMap((c) => c.files), []);
+});
+
+test('the agent cannot read code for a ticket the viewer cannot see, or a malformed key', async () => {
+  let loads = 0;
+  const { service, state } = await migrating({ located: where, load: async () => (loads++, goFile) });
+  await assert.rejects(service.codeForIssue({ issueKey: '../x' }), /Unknown issue/);
+  state.hidden = true;
+  const hidden = await service.codeForIssue({ issueKey: 'OB-2' });
+  assert.deepEqual(hidden.changes, []);
+  assert.equal(loads, 0);
+});
+
+test('what the agent is handed is bounded', async () => {
+  const long = { ...goFile };
+  const { service } = await migrating({ located: where, load: async () => Array.from({ length: 400 }, (_, i) => `line ${i + 1} us-east-1 ${'x'.repeat(400)}`).join('\n') });
+  const result = await service.codeForIssue({ issueKey: 'OB-2' });
+  for (const change of result.changes) {
+    assert.ok(change.files.length <= 3);
+    for (const file of change.files) {
+      assert.ok(file.lines.length <= 30);
+      assert.ok(file.lines.every((line) => line.length <= 260));
+    }
+  }
+  void long;
+});

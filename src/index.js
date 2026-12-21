@@ -173,6 +173,12 @@ export async function listImpactsAction(payload, context) {
   return result;
 }
 
+export async function readCodeAction(payload) {
+  const issueKey = String(payload.issueKey ?? '').trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey)) return { error: 'issueKey must be a Jira issue key such as PAY-12' };
+  return service.codeForIssue({ issueKey });
+}
+
 export async function analyzePageAction(payload) {
   const pageId = String(payload.pageId ?? '').trim();
   if (!/^\d+$/.test(pageId)) return { error: 'pageId must be the numeric Confluence page ID' };

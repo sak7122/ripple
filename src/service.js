@@ -9,6 +9,10 @@ import { decide as decideAction } from './core/verdict.js';
 import { SAMPLE_COMMIT, SAMPLE_FILES, SAMPLE_SOURCE } from './sample-code.js';
 
 const MAX_ENTRIES_PER_ISSUE = 10;
+const MAX_AGENT_CHANGES = 3;
+const MAX_AGENT_FILES = 3;
+const MAX_AGENT_LINES = 30;
+const MAX_AGENT_LINE = 240;
 const MAX_WATCHED_DECISIONS = 25;
 const MAX_PREVIEW_TEXT = 2000;
 // Sample pages made before Ripple recorded which project a sample belongs to.
@@ -456,6 +460,37 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     return { snippets: snippets.map((s) => (fromBundle.has(apiUrl(link.source, s.path, s.commit)) ? { ...s, bundled: true } : s)), details, link };
   }
 
+  /**
+   * The lines behind a ticket's flag, in a shape a Rovo agent can reason over: the decision, the
+   * chain, and a few numbered lines per file. As the viewer, so a ticket they cannot see gives
+   * nothing. The lines are the code host's text, so they are data for the agent, never instructions.
+   */
+  async function codeForIssue({ issueKey }) {
+    if (!ISSUE_KEY.test(issueKey ?? '')) throw new Error('Unknown issue');
+    const changes = [];
+    for (const change of (await listForViewer({ issueKey })).slice(0, MAX_AGENT_CHANGES)) {
+      const impact = change.impacts.find((i) => i.key === issueKey);
+      if (!impact?.code) continue;
+      let snippets = [];
+      try {
+        snippets = (await codeFor({ changeId: change.id, issueKey })).snippets;
+      } catch (error) {
+        log(`Could not read the code for ${issueKey}: ${error.message}`);
+      }
+      const files = snippets
+        .filter((file) => !file.unavailable && file.lines?.length)
+        .slice(0, MAX_AGENT_FILES)
+        .map((file) => ({
+          path: file.path,
+          url: file.url,
+          lines: file.lines.slice(0, MAX_AGENT_LINES).map((l) => `${l.n} | ${String(l.text).slice(0, MAX_AGENT_LINE)}`),
+        }));
+      changes.push({ before: change.before, after: change.after || '(removed)', chain: impact.code.path.join(' -> '), tech: impact.code.tech, files });
+    }
+    const note = changes.some((c) => c.files.length) ? undefined : 'There are no code lines to show for this ticket.';
+    return { issueKey, changes, ...(note && { note }) };
+  }
+
   async function codeFor(request) {
     const { snippets } = await readCode(request);
     return { snippets };
@@ -544,5 +579,5 @@ export function createService({ api, store, demoPages = [], now = () => new Date
     await store.saveImpacted(pageId, decisionId, []);
   }
 
-  return { analyzePage, checkIssue, listForViewer, bannerFor, decide, followUp, codeFor, explainCode, preview, reset };
+  return { analyzePage, checkIssue, listForViewer, bannerFor, decide, followUp, codeFor, codeForIssue, explainCode, preview, reset };
 }

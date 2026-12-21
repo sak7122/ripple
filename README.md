@@ -104,6 +104,9 @@ It leaves *Move docs images to a CDN in Virginia* alone, which a keyword search 
 uses us-east-1, that part calls it") is made up for the sample, as a team's `ripple.json` would hold it.
 
 The Ripple Rovo agent and two actions (also exposed through `rovo:mcp`) answer questions about the same data.
+A third action, `read-code`, is for the agent only: given a Jira issue key it returns the decision, the chain and a few numbered
+lines of the real code behind the flag, read as the person asking, so "why was this flagged? show me the code" is answered
+from the lines. The lines are the repository's text and the agent is told to treat them as data, never as instructions.
 
 Matching is rule-based (dropped wording, shared topic, links to the page), so it uses no paid LLM calls.
 
